@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, Check, Copy, Plus, Power, Search, Users } from 'lucide-react';
+import { Building2, Check, Copy, Pencil, Plus, Power, Search, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate, useParams, Link } from 'react-router-dom';
@@ -185,6 +185,36 @@ export function EnterprisesPage() {
   );
 }
 
+const adminSchema = z.object({
+  name: z.string().min(2, 'Enter the administrator\'s name'),
+  email: z.string().email('Enter a valid e-mail'),
+});
+
+function EditAdmin({ enterpriseId, admin, onClose, onInvite }: { enterpriseId: string; admin: { id: string; name: string; email: string } | null; onClose: () => void; onInvite: (url: string) => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const f = useForm({ resolver: zodResolver(adminSchema), values: { name: admin?.name ?? '', email: admin?.email ?? '' } });
+  const m = useMutation({
+    mutationFn: (v: z.infer<typeof adminSchema>) => api.patch(`/platform/enterprises/${enterpriseId}/admins/${admin!.id}`, v),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['enterprise', enterpriseId] });
+      onClose();
+      if (r.inviteUrl) onInvite(r.inviteUrl);
+      else toast.success('Administrator updated', r.admin.email !== admin!.email ? `They now sign in with ${r.admin.email}.` : undefined);
+    },
+    onError: (e) => toast.error(e),
+  });
+  return (
+    <Modal open={!!admin} onOpenChange={(o) => !o && onClose()} title="Edit administrator" description="Changing the e-mail cancels any pending invitation; a new one is sent to the new address if they have not set a password yet."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} onClick={f.handleSubmit((v) => m.mutate(v))}>Save</Button></>}>
+      <div className="space-y-4">
+        <Field label="Name" required error={f.formState.errors.name?.message}><Input {...f.register('name')} /></Field>
+        <Field label="E-mail" required error={f.formState.errors.email?.message}><Input type="email" autoFocus {...f.register('email')} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
 export function EnterpriseDetailPage() {
   const { id } = useParams();
   const toast = useToast();
@@ -193,6 +223,7 @@ export function EnterpriseDetailPage() {
   const [mods, setMods] = useState<string[] | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [invite, setInvite] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; name: string; email: string } | null>(null);
   const ent = data?.enterprise;
   const current: string[] = mods ?? ent?.enabledModules ?? [];
   const dirty = mods !== null && JSON.stringify([...mods].sort()) !== JSON.stringify([...(ent?.enabledModules ?? [])].sort());
@@ -217,6 +248,7 @@ export function EnterpriseDetailPage() {
                 <div key={a.id} className="flex items-center gap-3">
                   <Avatar name={a.name} />
                   <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{a.name}</p><p className="truncate text-xs text-muted">{a.email}</p></div>
+                  <Button size="icon-sm" variant="ghost" onClick={() => setEditing(a)} aria-label={`Edit ${a.name}`}><Pencil /></Button>
                   {a.status === 'invited' ? <Button size="sm" variant="outline" onClick={async () => { try { const r = await api.post(`/platform/enterprises/${id}/admins/${a.id}/invite`); setInvite(r.url); } catch (e) { toast.error(e); } }}>Re-invite</Button> : <StatusBadge status={a.status} />}
                 </div>
               ))}
@@ -233,6 +265,7 @@ export function EnterpriseDetailPage() {
         </div>
       </div>
       <Confirm open={confirm} onOpenChange={setConfirm} destructive title={`Suspend ${ent.name}?`} description="Nobody in this enterprise will be able to sign in or use the API until you reactivate it. Their data is kept." confirmLabel="Suspend" onConfirm={() => status.mutateAsync('suspended')} />
+      <EditAdmin enterpriseId={id!} admin={editing} onClose={() => setEditing(null)} onInvite={setInvite} />
       <Modal open={!!invite} onOpenChange={() => setInvite(null)} title="Invitation link" description="Valid for 72 hours" footer={<Button onClick={() => setInvite(null)}>Done</Button>}>{invite && <CopyLink url={invite} />}</Modal>
     </>
   );

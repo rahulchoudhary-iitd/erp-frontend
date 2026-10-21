@@ -14,6 +14,15 @@ const TeamAttendance = lazy(() => import('@/features/attendance/TeamAttendance')
 const RegularisationPage = lazy(() => import('@/features/attendance/Regularisation'));
 const AttendanceSetup = lazy(() => import('@/features/attendance/AttendanceSetup'));
 const Holidays = lazy(() => import('@/features/attendance/Holidays'));
+const LeavePage = lazy(() => import('@/features/leave/Leave'));
+const LeaveSetup = lazy(() => import('@/features/leave/Leave').then((m) => ({ default: m.LeaveSetup })));
+const ProjectsPage = lazy(() => import('@/features/projects/ProjectsPage'));
+const ProjectDetail = lazy(() => import('@/features/projects/ProjectDetail'));
+const ProjectSetup = lazy(() => import('@/features/projects/ProjectSetup'));
+const TimePage = lazy(() => import('@/features/time/Time'));
+const TeamTime = lazy(() => import('@/features/time/Time').then((m) => ({ default: m.TeamTime })));
+const StockPage = lazy(() => import('@/features/inventory/StockPage'));
+const RequestsPage = lazy(() => import('@/features/inventory/RequestsPage'));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -42,6 +51,15 @@ export const router = createBrowserRouter([
           { path: 'attendance/regularisation', element: el(RegularisationPage, { module: 'attendance', perms: ['attendance.self', 'attendance.approve'] }) },
           { path: 'attendance/setup', element: el(AttendanceSetup, { module: 'attendance', perms: ['attendance.configure'] }) },
           { path: 'holidays', element: el(Holidays, { module: 'attendance', perms: ['attendance.self', 'holidays.manage'] }) },
+          { path: 'leave', element: el(LeavePage, { module: 'leave', perms: ['leave.self', 'leave.approve', 'leave.view_all'] }) },
+          { path: 'leave/setup', element: el(LeaveSetup, { module: 'leave', perms: ['leave.configure'] }) },
+          { path: 'projects', element: el(ProjectsPage, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },
+          { path: 'projects/setup', element: el(ProjectSetup, { module: 'projects', perms: ['projects.templates'] }) },
+          { path: 'projects/:id', element: el(ProjectDetail, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },
+          { path: 'time', element: el(TimePage, { module: 'timetracking', perms: ['time.self'] }) },
+          { path: 'time/team', element: el(TeamTime, { module: 'timetracking', perms: ['time.team', 'time.view_all'] }) },
+          { path: 'inventory', element: el(StockPage, { module: 'inventory', perms: ['inventory.view'] }) },
+          { path: 'inventory/requests', element: el(RequestsPage, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive'] }) },
           { path: 'platform/enterprises', element: el(EnterprisesPage, { superOnly: true }) },
           { path: 'platform/enterprises/:id', element: el(EnterpriseDetailPage, { superOnly: true }) },
           { path: 'platform/modules', element: el(ModuleCatalogPage, { superOnly: true }) },

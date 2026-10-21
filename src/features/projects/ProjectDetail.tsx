@@ -1,0 +1,228 @@
+import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, CalendarDays, ClipboardList, GripVertical, KanbanSquare, List, Lock, MessageSquare, Pencil, Plus, Save } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Badge, StatusBadge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { Combobox, MultiCombobox } from '@/components/ui/combobox';
+import { DatePicker } from '@/components/ui/date-picker';
+import { Modal } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Input, Textarea } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '@/components/ui/menus';
+import { Avatar, EmptyState, PageHeader, Progress, Skeleton } from '@/components/ui/misc';
+import { Select } from '@/components/ui/select';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { cn } from '@/lib/cn';
+import { fmtDate, money, todayYmd } from '@/lib/format';
+import { useLocalState } from '@/lib/hooks';
+import { idOf, usePeople } from '@/lib/queries';
+import { useToast } from '@/lib/toast';
+import DeliverableSheet, { StatusPill } from './DeliverableSheet';
+import { PROJECT_STATUSES } from './ProjectsPage';
+import TrackerEditor, { type TrackerData } from './Tracker';
+
+function DueLabel({ d }: { d: any }) {
+  if (!d.dueDate) return <span className="text-xs text-subtle">No date</span>;
+  return <span className={cn('flex items-center gap-1 text-xs', d.isOverdue ? 'font-medium text-bad' : 'text-muted')}><CalendarDays className="h-3 w-3" />{fmtDate(d.dueDate, 'd MMM')}</span>;
+}
+
+function Row({ d, workflow, unread, onOpen, onStatus, canDrag }: { d: any; workflow: any; unread: boolean; onOpen: () => void; onStatus: (s: string) => void; canDrag: boolean }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: d.id, disabled: !canDrag });
+  const cat = workflow.statuses.find((s: any) => s.key === d.status);
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={cn('group flex items-center gap-3 border-b bg-surface px-3 py-2.5 last:border-0 hover:bg-surface-2/50', isDragging && 'relative z-10 shadow-pop')}>
+      <button className={cn('cursor-grab touch-none text-subtle opacity-0 transition-opacity group-hover:opacity-100', !canDrag && 'invisible')} {...attributes} {...listeners} aria-label="Drag to reorder"><GripVertical className="h-4 w-4" /></button>
+      <div className="w-36 shrink-0" onClick={(e) => e.stopPropagation()}><Select size="sm" value={d.status} onChange={onStatus} options={workflow.statuses.map((s: any) => ({ value: s.key, label: s.name }))} className="border-transparent bg-transparent shadow-none hover:border-border" /></div>
+      <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <span className={cn('truncate text-sm font-medium', ['done', 'cancelled'].includes(d.statusCategory) && 'text-muted line-through')}>{d.name}</span>
+        {d.isBlocked && <Tooltip content={`Waiting on ${d.blockedBy.length} deliverable(s)`}><span className="text-bad"><Lock className="h-3.5 w-3.5" /></span></Tooltip>}
+        {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-brand" title="New messages" />}
+      </button>
+      <div className="hidden w-24 sm:block"><DueLabel d={d} /></div>
+      <div className="flex w-24 shrink-0 -space-x-1.5">{d.owner && <Avatar name={d.owner.name} size={24} className="ring-2 ring-surface" />}{d.collaborators?.slice(0, 2).map((c: any) => <Avatar key={c.id} name={c.name} size={24} className="ring-2 ring-surface" />)}{d.collaborators?.length > 2 && <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-2 text-[10px] font-medium ring-2 ring-surface">+{d.collaborators.length - 2}</span>}</div>
+      <span style={{ background: cat?.color }} className="hidden h-6 w-1 rounded-full sm:block" />
+    </div>
+  );
+}
+
+function Card2({ d, onOpen, overlay }: { d: any; onOpen?: () => void; overlay?: boolean }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: d.id });
+  return (
+    <div ref={overlay ? undefined : setNodeRef} {...(overlay ? {} : { ...attributes, ...listeners })} onClick={onOpen} className={cn('card cursor-grab touch-none p-3 text-left transition-shadow hover:shadow-pop active:cursor-grabbing', isDragging && 'opacity-40', overlay && 'rotate-2 shadow-pop')}>
+      <p className="text-sm font-medium leading-snug">{d.name}</p>
+      <div className="mt-2.5 flex items-center justify-between"><DueLabel d={d} /><div className="flex items-center gap-1.5">{d.isBlocked && <Lock className="h-3.5 w-3.5 text-bad" />}{d.owner && <Avatar name={d.owner.name} size={22} />}</div></div>
+    </div>
+  );
+}
+
+function Column({ s, items, onOpen }: { s: any; items: any[]; onOpen: (id: string) => void }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `col:${s.key}` });
+  return (
+    <div ref={setNodeRef} className={cn('flex w-72 shrink-0 flex-col rounded-xl bg-surface-2/70 p-2 transition-colors', isOver && 'bg-brand-soft ring-2 ring-brand/40')}>
+      <div className="mb-2 flex items-center gap-2 px-2 py-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} /><span className="text-sm font-semibold">{s.name}</span><span className="ml-auto rounded-full bg-surface px-2 text-xs font-medium text-muted tabular">{items.length}</span></div>
+      <div className="min-h-[4rem] space-y-2">{items.map((d) => <Card2 key={d.id} d={d} onOpen={() => onOpen(d.id)} />)}</div>
+    </div>
+  );
+}
+
+function Deliverables({ projectId }: { projectId: string }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [sp, setSp] = useSearchParams();
+  const [view, setView] = useLocalState<'list' | 'board'>('erp.deliverables.view', 'list');
+  const [adding, setAdding] = useState('');
+  const [active, setActive] = useState<string | null>(null);
+  const { data, isLoading } = useQuery({ queryKey: ['deliverables', projectId], queryFn: () => api.get(`/projects/${projectId}/deliverables`) });
+  const unread = useQuery({ queryKey: ['unread', projectId], queryFn: () => api.get<Record<string, boolean>>(`/projects/${projectId}/unread`), refetchInterval: 30_000 });
+  const sel = sp.get('d');
+  const manage = can('deliverables.manage');
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const list: any[] = data?.deliverables ?? [];
+  const wf = data?.workflow;
+  const [order, setOrder] = useState<string[] | null>(null);
+  useEffect(() => setOrder(null), [data]);
+  const ordered = useMemo(() => (order ? order.map((id) => list.find((d) => d.id === id)).filter(Boolean) : list), [order, list]);
+
+  const status = useMutation({
+    mutationFn: ({ id, status: s, force }: { id: string; status: string; force?: boolean }) => api.post(`/deliverables/${id}/status`, { status: s, force }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); },
+    onError: (e: any, v) => { if (e?.code === 'BLOCKED_BY_DEPENDENCY' && manage) { if (confirm(`${e.message}\n\nOverride and continue anyway?`)) status.mutate({ ...v, force: true }); } else toast.error(e); },
+  });
+  const add = useMutation({ mutationFn: () => api.post(`/projects/${projectId}/deliverables`, { name: adding.trim() }), onSuccess: () => { setAdding(''); qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e) => toast.error(e) });
+  const reorder = useMutation({ mutationFn: (ids: string[]) => api.put(`/projects/${projectId}/deliverables/order`, { ids }), onError: (e) => { toast.error(e); setOrder(null); } });
+
+  const onListEnd = (e: DragEndEvent) => {
+    if (!e.over || e.active.id === e.over.id) return;
+    const ids = ordered.map((d) => d.id);
+    const next = arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id)));
+    setOrder(next); reorder.mutate(next);
+  };
+  const onBoardEnd = (e: DragEndEvent) => {
+    setActive(null);
+    const over = String(e.over?.id ?? '');
+    if (!over.startsWith('col:')) return;
+    const d = list.find((x) => x.id === e.active.id);
+    const key = over.slice(4);
+    if (d && d.status !== key) status.mutate({ id: d.id, status: key });
+  };
+  if (isLoading) return <Skeleton className="h-64" />;
+  const done = list.filter((d) => ['done', 'cancelled'].includes(d.statusCategory)).length;
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="flex min-w-[14rem] flex-1 items-center gap-3"><Progress className="max-w-xs" value={list.length ? (done / list.length) * 100 : 0} tone="ok" /><span className="text-sm text-muted tabular">{done} / {list.length} done</span></div>
+        <div className="inline-flex rounded-lg border bg-surface p-0.5"><Button size="sm" variant={view === 'list' ? 'soft' : 'ghost'} onClick={() => setView('list')}><List />List</Button><Button size="sm" variant={view === 'board' ? 'soft' : 'ghost'} onClick={() => setView('board')}><KanbanSquare />Board</Button></div>
+      </div>
+      {view === 'list' ? (
+        <Card className="overflow-hidden">
+          {!ordered.length ? <EmptyState icon={ClipboardList} title="No deliverables yet" description="Break the project into the things you need to produce." /> : (
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onListEnd}>
+              <SortableContext items={ordered.map((d) => d.id)} strategy={verticalListSortingStrategy}>
+                {ordered.map((d) => <Row key={d.id} d={d} workflow={wf} canDrag={manage} unread={!!unread.data?.[d.id]} onOpen={() => setSp({ d: d.id })} onStatus={(s) => status.mutate({ id: d.id, status: s })} />)}
+              </SortableContext>
+            </DndContext>
+          )}
+          {manage && <form className="flex gap-2 border-t bg-surface-2/40 p-3" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) add.mutate(); }}><Input placeholder="Add a deliverable and press Enter…" value={adding} onChange={(e) => setAdding(e.target.value)} /><Button type="submit" loading={add.isPending} disabled={!adding.trim()}><Plus />Add</Button></form>}
+        </Card>
+      ) : (
+        <DndContext sensors={sensors} onDragStart={(e: DragStartEvent) => setActive(String(e.active.id))} onDragEnd={onBoardEnd} onDragCancel={() => setActive(null)}>
+          <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-4">{wf.statuses.map((s: any) => <Column key={s.key} s={s} items={list.filter((d) => d.status === s.key)} onOpen={(id) => setSp({ d: id })} />)}</div>
+          <DragOverlay>{active ? <Card2 d={list.find((d) => d.id === active)} overlay /> : null}</DragOverlay>
+        </DndContext>
+      )}
+      <DeliverableSheet id={sel} projectId={projectId} workflow={wf} siblings={list} onClose={() => setSp({})} />
+      <span hidden>{String(StatusPill)}{String(MessageSquare)}</span>
+    </>
+  );
+}
+
+function TrackerTab({ projectId }: { projectId: string }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const edit = can('projects.manage', 'deliverables.manage', 'deliverables.update');
+  const { data, isLoading } = useQuery({ queryKey: ['tracker', projectId], queryFn: () => api.get<TrackerData>(`/projects/${projectId}/tracker`) });
+  const tpls = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
+  const [v, setV] = useState<TrackerData | null>(null);
+  useEffect(() => { if (data) setV({ statusOptions: data.statusOptions ?? [], stages: data.stages ?? [] }); }, [data]);
+  const save = useMutation({ mutationFn: () => api.put(`/projects/${projectId}/tracker`, v), onSuccess: () => { toast.success('Tracker saved'); qc.invalidateQueries({ queryKey: ['tracker', projectId] }); }, onError: (e) => toast.error(e) });
+  const apply = useMutation({ mutationFn: (id: string) => api.post(`/projects/${projectId}/tracker/apply/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['tracker', projectId] }), onError: (e) => toast.error(e) });
+  if (isLoading || !v) return <Skeleton className="h-64" />;
+  const empty = !v.stages.length;
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">A free-form checklist for tracking stages of work: tick the phases each item has reached.</p>
+        <div className="flex items-center gap-2">{can('projects.manage') && tpls.data && tpls.data.length > 0 && <div className="w-52"><Select size="sm" value="" allowEmpty emptyLabel="Apply template…" placeholder="Apply template…" onChange={(id) => id && confirm('Replace the current tracker with this template?') && apply.mutate(id)} options={tpls.data.map((t) => ({ value: idOf(t), label: t.name }))} /></div>}{edit && <Button size="sm" loading={save.isPending} onClick={() => save.mutate()}><Save />Save</Button>}</div></div>
+      {empty && !edit ? <Card><EmptyState icon={ClipboardList} title="No tracker set up" /></Card> : <TrackerEditor value={v} onChange={setV} readOnly={!edit} />}
+    </div>
+  );
+}
+
+function CostTab({ projectId, budget }: { projectId: string; budget: number }) {
+  const { data, isLoading } = useQuery({ queryKey: ['project-cost', projectId], queryFn: () => api.get(`/reports/projects/${projectId}/cost`) });
+  if (isLoading) return <Skeleton className="h-48" />;
+  const t = data.totals;
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-3 sm:grid-cols-4">{[['Material', t.materialCost], ['Labour', t.laborCost], ['Site consumption', t.directMaterialCost], ['Total cost', t.totalCost]].map(([k, v], i) => <Card key={k as string} className={cn('p-4', i === 3 && 'bg-brand-soft/50')}><p className="text-xs text-muted">{k}</p><p className="mt-1 text-xl font-semibold tabular">{money(v as number)}</p></Card>)}</div>
+      {budget > 0 && <Card className="p-4"><div className="mb-2 flex justify-between text-sm"><span className="text-muted">Budget used</span><span className="font-medium tabular">{money(t.totalCost)} of {money(budget)} · {data.budgetUsedPct}%</span></div><Progress value={data.budgetUsedPct} tone={data.budgetUsedPct > 100 ? 'bad' : data.budgetUsedPct > 85 ? 'warn' : 'brand'} /></Card>}
+      <Card className="overflow-hidden"><table className="w-full text-sm"><thead className="bg-surface-2/70 text-xs uppercase tracking-wide text-muted"><tr><th className="px-4 py-2.5 text-left">Deliverable</th><th className="px-4 py-2.5 text-right">Material</th><th className="px-4 py-2.5 text-right">Labour</th><th className="px-4 py-2.5 text-right">Total</th></tr></thead>
+        <tbody>{data.deliverables.map((d: any) => <tr key={d.id} className="border-t"><td className="px-4 py-2.5 font-medium">{d.name}</td><td className="px-4 py-2.5 text-right tabular">{money(d.materialCost)}</td><td className="px-4 py-2.5 text-right tabular">{money(d.laborCost)}</td><td className="px-4 py-2.5 text-right font-medium tabular">{money(d.totalCost)}</td></tr>)}</tbody></table></Card>
+    </div>
+  );
+}
+
+function EditProject({ p, open, onClose }: { p: any; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { options: people } = usePeople();
+  const [f, setF] = useState<any>({});
+  useEffect(() => { if (open && p) setF({ name: p.name, status: p.status, description: p.description ?? '', customerName: p.customer?.name ?? '', customerContact: p.customer?.contact ?? '', ownerId: p.ownerId ?? '', memberIds: (p.memberIds ?? []).map(String), startDate: p.startDate ?? '', dueDate: p.dueDate ?? '', budget: p.budget ?? '', isHidden: !!p.isHidden }); }, [open, p]);
+  const m = useMutation({ mutationFn: () => api.patch(`/projects/${idOf(p)}`, { name: f.name, status: f.status, description: f.description, customer: { name: f.customerName || undefined, contact: f.customerContact || undefined }, ownerId: f.ownerId || null, memberIds: f.memberIds, startDate: f.startDate || undefined, dueDate: f.dueDate || undefined, budget: f.budget === '' ? 0 : +f.budget, isHidden: f.isHidden }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['project', idOf(p)] }); qc.invalidateQueries({ queryKey: ['projects'] }); onClose(); }, onError: (e) => toast.error(e) });
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="Edit project" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.name?.trim()} onClick={() => m.mutate()}>Save</Button></>}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Name" className="sm:col-span-2"><Input value={f.name ?? ''} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Status"><Select value={f.status} onChange={(v) => setF({ ...f, status: v })} options={PROJECT_STATUSES} /></Field><Field label="Budget"><Input type="number" min="0" value={f.budget ?? ''} onChange={(e) => setF({ ...f, budget: e.target.value })} /></Field>
+        <Field label="Customer"><Input value={f.customerName ?? ''} onChange={(e) => setF({ ...f, customerName: e.target.value })} /></Field><Field label="Customer contact"><Input value={f.customerContact ?? ''} onChange={(e) => setF({ ...f, customerContact: e.target.value })} /></Field>
+        <Field label="Owner"><Combobox clearable value={f.ownerId} onChange={(v) => setF({ ...f, ownerId: v })} options={people} /></Field><Field label="Members" hint="Can see the project and request material"><MultiCombobox value={f.memberIds ?? []} onChange={(v) => setF({ ...f, memberIds: v })} options={people} /></Field>
+        <Field label="Start"><DatePicker clearable value={f.startDate} onChange={(v) => setF({ ...f, startDate: v })} /></Field><Field label="Due"><DatePicker clearable value={f.dueDate} onChange={(v) => setF({ ...f, dueDate: v })} /></Field>
+        <Field label="Description" className="sm:col-span-2"><Textarea rows={3} value={f.description ?? ''} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={!!f.isHidden} onChange={(e) => setF({ ...f, isHidden: e.target.checked })} />Archive (hide from lists)</label>
+      </div>
+    </Modal>
+  );
+}
+
+export default function ProjectDetail() {
+  const { id } = useParams();
+  const { can, hasModule } = useAuth();
+  const [edit, setEdit] = useState(false);
+  const { data: p, isLoading, isError } = useQuery({ queryKey: ['project', id], queryFn: () => api.get(`/projects/${id}`) });
+  if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-96" /></div>;
+  if (isError || !p) return <EmptyState icon={AlertCircle} title="Project not found" action={<Button asChild variant="outline"><Link to="/projects">Back to projects</Link></Button>} />;
+  return (
+    <>
+      <PageHeader back={<Link to="/projects" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Projects</Link>}
+        title={<span className="flex flex-wrap items-center gap-3">{p.name}<StatusBadge status={p.status} />{p.isHidden && <Badge>Archived</Badge>}</span>}
+        description={[p.code, p.customer?.name, p.owner && `Owner ${p.owner.name}`, p.dueDate && `Due ${fmtDate(p.dueDate)}`].filter(Boolean).join(' · ')}
+        actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
+      <Tabs defaultValue="deliverables">
+        <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger><TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
+        <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>
+        <TabsContent value="tracker"><TrackerTab projectId={id!} /></TabsContent>
+        {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} budget={p.budget} /></TabsContent>}
+      </Tabs>
+      <EditProject p={p} open={edit} onClose={() => setEdit(false)} />
+      <span hidden>{String(Card)}{String(CardBody)}{String(CardHeader)}{String(todayYmd)}</span>
+    </>
+  );
+}

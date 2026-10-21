@@ -57,11 +57,12 @@ function DaySheet({ day, userId, onClose, canAdjust, isMe, canRequest }: { day: 
           {punches.isLoading ? <Skeleton className="h-16" /> : !punches.data?.length ? <p className="text-sm text-muted">No punches recorded.</p> : (
             <ul className="divide-y rounded-xl border">
               {punches.data.map((p: any) => (
-                <li key={p._id ?? p.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
-                  <span className="tabular w-16 font-medium">{hm12(`${String(Math.floor(p.minutes / 60)).padStart(2, '0')}:${String(p.minutes % 60).padStart(2, '0')}`)}</span>
+                <li key={p._id ?? p.id} className={`flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm ${p.rejected ? 'bg-warn-soft/40' : ''}`}>
+                  <span className={`tabular w-16 font-medium ${p.rejected ? 'text-muted line-through' : ''}`}>{hm12(`${String(Math.floor(p.minutes / 60)).padStart(2, '0')}:${String(p.minutes % 60).padStart(2, '0')}`)}</span>
                   <Badge tone="outline">{p.source}</Badge>
                   <span className="min-w-0 flex-1 truncate text-xs text-muted">{p.geo?.siteName ? <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{p.geo.siteName} · {p.geo.distanceMeters} m</span> : p.deviceSerial ?? p.note ?? ''}</span>
                   {canAdjust && p.source !== 'device' && <Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => delPunch.mutate(p._id ?? p.id)} aria-label="Delete punch"><Trash2 /></Button>}
+                  {p.rejected && <p className="w-full pl-[4.75rem] text-xs text-warn">Not counted: {p.rejected}</p>}
                 </li>
               ))}
             </ul>

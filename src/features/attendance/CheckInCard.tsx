@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Clock, Fingerprint, Loader2, MapPin } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -25,6 +25,8 @@ export default function CheckInCard({ summary }: { summary: { status: string; in
   const toast = useToast();
   const now = useNow(30_000);
   const [locating, setLocating] = useState(false);
+  const methods = useQuery({ queryKey: ['my-methods'], queryFn: () => api.get('/attendance/my-methods'), enabled: can('attendance.checkin'), staleTime: 60_000 });
+  const mm = methods.data;
   const m = useMutation({
     mutationFn: async () => {
       setLocating(true);
@@ -44,7 +46,9 @@ export default function CheckInCard({ summary }: { summary: { status: string; in
       </div>
       <div className="space-y-4 p-5">
         <div className="grid grid-cols-2 gap-3 text-sm"><div className="rounded-lg bg-surface-2 p-3"><p className="text-xs text-muted">First in</p><p className="mt-0.5 font-semibold tabular">{hm12(summary.in)}</p></div><div className="rounded-lg bg-surface-2 p-3"><p className="text-xs text-muted">Last out</p><p className="mt-0.5 font-semibold tabular">{hm12(summary.out)}</p></div></div>
-        {can('attendance.checkin') && <Button className="w-full" size="lg" onClick={() => m.mutate()} loading={m.isPending}>{locating ? <><Loader2 className="animate-spin" />Finding you…</> : <><MapPin />Check in now</>}</Button>}
+        {can('attendance.checkin') && mm && !mm.canCheckInFromApp && <p className="flex items-start gap-2 rounded-lg bg-surface-2 p-3 text-sm text-muted"><Fingerprint className="mt-0.5 h-4 w-4 shrink-0 text-brand" /><span>{mm.biometric ? 'Mark your attendance on the biometric machine.' : 'Attendance is recorded for you by your administrator.'} <span className="block text-xs">Your policy: {mm.policy.name}</span></span></p>}
+        {can('attendance.checkin') && (!mm || mm.canCheckInFromApp) && <Button className="w-full" size="lg" onClick={() => m.mutate()} loading={m.isPending}>{locating ? <><Loader2 className="animate-spin" />Finding you…</> : <><MapPin />Check in now</>}</Button>}
+        {mm?.canCheckInFromApp && !mm.remoteCheckIn && <p className="text-center text-xs text-muted">Check-in works only at {mm.sites.length ? mm.sites.map((s: any) => `${s.name} (within ${s.radiusMeters} m)`).join(', ') : 'an approved site - none is set up yet'}.</p>}
         <Link to="/attendance" className="flex items-center justify-center gap-2 text-sm font-medium text-brand hover:underline"><Fingerprint className="h-4 w-4" />Open my attendance</Link>
         {summary.summary && <p className="flex items-center justify-center gap-1.5 text-xs text-muted"><CheckCircle2 className="h-3.5 w-3.5 text-ok" />{summary.summary.presentDays} of {summary.summary.workingDays} working days this month</p>}
       </div>

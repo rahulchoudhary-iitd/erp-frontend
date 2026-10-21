@@ -10,6 +10,7 @@ import { MonthNav } from '@/components/ui/date-picker';
 import { Confirm, Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import Policies from './Policies';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { Checkbox, EmptyState, PageHeader, Switch } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
@@ -168,19 +169,13 @@ function Geofence() {
   const toast = useToast();
   const qc = useQueryClient();
   const sites = useQuery({ queryKey: ['sites'], queryFn: () => api.get<any[]>('/attendance/sites') });
-  const settings = useQuery({ queryKey: ['att-settings'], queryFn: () => api.get('/attendance/settings') });
   const [form, setForm] = useState<any | null>(null);
   const [del, setDel] = useState<any | null>(null);
   const save = useMutation({ mutationFn: () => { const b = { name: form.name, lat: +form.lat, lng: +form.lng, radiusMeters: +form.radiusMeters, active: form.active !== false }; return form.id ? api.put(`/attendance/sites/${form.id}`, b) : api.post('/attendance/sites', b); }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['sites'] }); setForm(null); }, onError: (e) => toast.error(e) });
-  const upd = useMutation({ mutationFn: (b: any) => api.put('/attendance/settings', b), onSuccess: () => qc.invalidateQueries({ queryKey: ['att-settings'] }), onError: (e) => toast.error(e) });
   const here = () => navigator.geolocation?.getCurrentPosition((p) => setForm((f: any) => ({ ...f, lat: p.coords.latitude.toFixed(6), lng: p.coords.longitude.toFixed(6) })), () => toast.warn('Could not read your location'));
   return (
     <div className="space-y-6">
-      <Card><CardHeader title="Check-in rules" description="Applies to browser / mobile check-ins (device punches are not location-checked)." />
-        <CardBody className="space-y-4">
-          <label className="flex items-center justify-between gap-4 text-sm"><span><b>Require location</b><br /><span className="text-muted">Reject check-ins when the browser cannot share a location.</span></span><Switch checked={!!settings.data?.requireLocation} onCheckedChange={(v) => upd.mutate({ requireLocation: v })} /></label>
-          <label className="flex items-center justify-between gap-4 text-sm"><span><b>Require being inside a site</b><br /><span className="text-muted">Reject check-ins further than a site's radius from every active site.</span></span><Switch checked={!!settings.data?.requireGeofence} onCheckedChange={(v) => upd.mutate({ requireGeofence: v })} /></label>
-        </CardBody></Card>
+      <p className="rounded-xl border bg-surface-2/50 p-4 text-sm text-muted">Sites are the places people can check in from. Which people may use them, and whether they must be at a site at all, is set per person under <b>How people check in</b>.</p>
       <div className="flex items-center justify-between"><h3 className="font-semibold">Sites</h3><Button onClick={() => setForm({ name: '', lat: '', lng: '', radiusMeters: 200 })}><Plus />Add site</Button></div>
       {!sites.data?.length ? <Card><EmptyState icon={MapPin} title="No sites yet" description="Add your office, plant or project sites to record where people check in." /></Card> : (
         <div className="grid gap-4 md:grid-cols-2">{sites.data.map((s) => <Card key={s.id} className="flex items-center gap-4 p-4"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand-strong"><MapPin className="h-5 w-5" /></span><div className="min-w-0 flex-1"><p className="font-medium">{s.name}</p><p className="text-xs text-muted tabular">{s.lat.toFixed(4)}, {s.lng.toFixed(4)} · {s.radiusMeters} m</p></div><Button variant="ghost" size="icon-sm" onClick={() => setForm(s)}><Pencil /></Button><Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => setDel(s)}><Trash2 /></Button></Card>)}</div>
@@ -235,10 +230,10 @@ function Deductions() {
 export default function AttendanceSetup() {
   return (
     <>
-      <PageHeader title="Attendance setup" description="Shifts, biometric devices, location rules and corrections." />
+      <PageHeader title="Attendance setup" description="Shifts, how people mark attendance, biometric devices, sites and corrections." />
       <Tabs defaultValue="shifts">
-        <TabsList><TabsTrigger value="shifts">Shifts</TabsTrigger><TabsTrigger value="devices">Devices</TabsTrigger><TabsTrigger value="unmapped">Unmapped PINs</TabsTrigger><TabsTrigger value="geo">Locations</TabsTrigger><TabsTrigger value="import">Import</TabsTrigger><TabsTrigger value="ded">Deductions</TabsTrigger></TabsList>
-        <TabsContent value="shifts"><Shifts /></TabsContent><TabsContent value="devices"><Devices /></TabsContent><TabsContent value="unmapped"><Unmapped /></TabsContent>
+        <TabsList><TabsTrigger value="shifts">Shifts</TabsTrigger><TabsTrigger value="methods">How people check in</TabsTrigger><TabsTrigger value="devices">Devices</TabsTrigger><TabsTrigger value="unmapped">Unmapped PINs</TabsTrigger><TabsTrigger value="geo">Locations</TabsTrigger><TabsTrigger value="import">Import</TabsTrigger><TabsTrigger value="ded">Deductions</TabsTrigger></TabsList>
+        <TabsContent value="shifts"><Shifts /></TabsContent><TabsContent value="methods"><Policies /></TabsContent><TabsContent value="devices"><Devices /></TabsContent><TabsContent value="unmapped"><Unmapped /></TabsContent>
         <TabsContent value="geo"><Geofence /></TabsContent><TabsContent value="import"><ImportPunches /></TabsContent><TabsContent value="ded"><Deductions /></TabsContent>
       </Tabs>
     </>

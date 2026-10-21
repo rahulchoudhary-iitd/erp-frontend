@@ -2,7 +2,7 @@ import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, us
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CalendarDays, ClipboardList, GripVertical, KanbanSquare, List, Lock, Pencil, Plus, Save } from 'lucide-react';
+import { AlertCircle, CalendarDays, ClipboardList, GripVertical, KanbanSquare, LayoutTemplate, List, Lock, Pencil, Plus, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -201,10 +201,34 @@ function EditProject({ p, open, onClose }: { p: any; open: boolean; onClose: () 
   );
 }
 
+/** Adds a template's deliverables to this existing project (names already present are skipped). */
+function ApplyTemplateModal({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [tid, setTid] = useState('');
+  const templates = useQuery({ queryKey: ['project-templates'], queryFn: () => api.get<any[]>('/project-setup/templates'), enabled: open });
+  const chosen = templates.data?.find((t) => idOf(t) === tid);
+  const m = useMutation({
+    mutationFn: () => api.post<{ added: number; skipped: number }>(`/projects/${projectId}/apply-template/${tid}`),
+    onSuccess: (r) => { toast.success(r.added ? `Added ${r.added} deliverable${r.added === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} already there)` : ''}` : 'Nothing new to add - every item is already in this project'); qc.invalidateQueries({ queryKey: ['deliverables'] }); qc.invalidateQueries({ queryKey: ['project'] }); qc.invalidateQueries({ queryKey: ['projects'] }); setTid(''); onClose(); }, onError: (e) => toast.error(e),
+  });
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Apply a template" description="Add a template's deliverables, with their dependencies, to this project. Items the project already has (same name) are left alone."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!tid} onClick={() => m.mutate()}>Add deliverables</Button></>}>
+      <div className="space-y-3">
+        <Field label="Template"><Select value={tid} onChange={setTid} options={(templates.data ?? []).map((t) => ({ value: idOf(t), label: t.name, hint: `${t.items.length} items` }))} placeholder={templates.isLoading ? 'Loading…' : 'Choose a template'} /></Field>
+        {chosen && <p className="rounded-xl bg-surface-2 p-3 text-sm text-muted">{chosen.description || 'No description.'} <b className="text-fg">{chosen.items.length} deliverables</b> will be considered.</p>}
+        {templates.data && !templates.data.length && <p className="text-sm text-muted">No templates yet. Install or create one under Workflows & templates.</p>}
+      </div>
+    </Modal>
+  );
+}
+
 export default function ProjectDetail() {
   const { id } = useParams();
   const { can, hasModule } = useAuth();
   const [edit, setEdit] = useState(false);
+  const [applying, setApplying] = useState(false);
   const { data: p, isLoading, isError } = useQuery({ queryKey: ['project', id], queryFn: () => api.get(`/projects/${id}`) });
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-96" /></div>;
   if (isError || !p) return <EmptyState icon={AlertCircle} title="Project not found" action={<Button asChild variant="outline"><Link to="/projects">Back to projects</Link></Button>} />;
@@ -213,7 +237,7 @@ export default function ProjectDetail() {
       <PageHeader back={<Link to="/projects" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Projects</Link>}
         title={<span className="flex flex-wrap items-center gap-3">{p.name}<StatusBadge status={p.status} />{p.isHidden && <Badge>Archived</Badge>}</span>}
         description={[p.code, p.customer?.name, p.owner && `Owner ${p.owner.name}`, p.dueDate && `Due ${fmtDate(p.dueDate)}`].filter(Boolean).join(' · ')}
-        actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
+        actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setApplying(true)}><LayoutTemplate />Apply template</Button>}{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
       <Tabs defaultValue="deliverables">
         <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger><TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
         <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>
@@ -221,6 +245,7 @@ export default function ProjectDetail() {
         {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} budget={p.budget} /></TabsContent>}
       </Tabs>
       <EditProject p={p} open={edit} onClose={() => setEdit(false)} />
+      <ApplyTemplateModal projectId={id!} open={applying} onClose={() => setApplying(false)} />
     </>
   );
 }

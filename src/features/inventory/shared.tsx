@@ -5,10 +5,10 @@ import { api } from '@/lib/api';
 import { useDebounced } from '@/lib/hooks';
 
 /** Item picker with server-side search over the stock endpoint. */
-export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find an item…', locationId }: { value?: string; onChange: (id: string, item?: any) => void; selectedLabel?: string; placeholder?: string; locationId?: string }) {
+export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find an item…' }: { value?: string; onChange: (id: string, item?: any) => void; selectedLabel?: string; placeholder?: string }) {
   const [s, setS] = useState('');
   const dq = useDebounced(s, 250);
-  const { data, isFetching } = useQuery({ queryKey: ['item-search', dq, locationId], queryFn: () => api.get('/inventory/stock', { q: dq, limit: 30, locationId }), staleTime: 15_000 });
+  const { data, isFetching } = useQuery({ queryKey: ['item-search', dq], queryFn: () => api.get('/inventory/stock', { q: dq, limit: 30 }), staleTime: 15_000 });
   const items: any[] = data?.items ?? [];
   const opts = items.map((i) => ({ value: i.id, label: i.name, hint: `${i.qty} ${i.unit}` }));
   if (value && !opts.find((o) => o.value === value) && selectedLabel) opts.unshift({ value, label: selectedLabel, hint: '' });

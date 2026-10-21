@@ -16,7 +16,7 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDate, money, num } from '@/lib/format';
-import { idOf, useLocations } from '@/lib/queries';
+import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from '@/features/inventory/shared';
 
@@ -88,16 +88,13 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
 function NewPr({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const locs = useLocations();
   const [lines, setLines] = useState<any[]>([{ itemId: '', label: '', qty: '' }]);
-  const [loc, setLoc] = useState('');
   const [notes, setNotes] = useState('');
-  const m = useMutation({ mutationFn: () => api.post('/procurement/requests', { notes: notes || undefined, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty, deliverToLocationId: loc || undefined })) }), onSuccess: () => { toast.success('Purchase request created'); qc.invalidateQueries({ queryKey: ['prs'] }); setLines([{ itemId: '', label: '', qty: '' }]); onClose(); }, onError: (e) => toast.error(e) });
+  const m = useMutation({ mutationFn: () => api.post('/procurement/requests', { notes: notes || undefined, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty })) }), onSuccess: () => { toast.success('Purchase request created'); qc.invalidateQueries({ queryKey: ['prs'] }); setLines([{ itemId: '', label: '', qty: '' }]); onClose(); }, onError: (e) => toast.error(e) });
   const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase request" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!lines.some((l) => l.itemId && +l.qty > 0)} onClick={() => m.mutate()}>Create</Button></>}>
       <div className="space-y-4">
-        <Field label="Deliver to"><Select allowEmpty emptyLabel="Main store" value={loc} onChange={setLoc} options={locs.options} /></Field>
         <div className="space-y-2"><div className="flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setLines([...lines, { itemId: '', label: '', qty: '' }])}><Plus />Add line</Button></div>
           {lines.map((l, i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] gap-2"><ItemPicker value={l.itemId} selectedLabel={l.label} onChange={(id, it) => set(i, { itemId: id, label: it?.name })} /><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /><Button size="icon-sm" variant="ghost" className="text-bad" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 /></Button></div>)}</div>
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
@@ -136,26 +133,24 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const vendors = useVendors();
-  const locs = useLocations();
   const [vendorId, setVendorId] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [loc, setLoc] = useState('');
   const [expected, setExpected] = useState('');
   const [notes, setNotes] = useState('');
   const { data: allocs } = useQuery({ queryKey: ['allocations', vendorId], queryFn: () => api.get<any[]>('/procurement/allocations', { vendorId }), enabled: open && !!vendorId });
   const toggle = (k: string) => { const n = new Set(picked); n.has(k) ? n.delete(k) : n.add(k); setPicked(n); };
   const chosen = (allocs ?? []).filter((a) => picked.has(a.quoteId));
   const total = chosen.reduce((s, a) => s + a.qty * a.unitPrice, 0);
-  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), deliverToLocationId: loc || undefined, expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
+  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor." footer={<><span className="mr-auto text-sm text-muted">Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
       <div className="space-y-4">
         <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
         {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
           <ul className="divide-y rounded-xl border">{allocs.map((a) => (
             <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.originNumber ? ` · request #${a.originNumber}` : ''}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
           ))}</ul>))}
-        <div className="grid gap-4 sm:grid-cols-2"><Field label="Deliver to" hint="Defaults from the lines"><Select allowEmpty emptyLabel="Default" value={loc} onChange={setLoc} options={locs.options} /></Field><Field label="Expected date"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field></div>
+        <Field label="Expected date" hint="Goods are received into the central store"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field>
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
       </div>
     </Modal>

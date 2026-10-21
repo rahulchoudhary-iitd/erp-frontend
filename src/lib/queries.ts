@@ -17,11 +17,6 @@ export function useDepartments() {
   return { ...q, options: (q.data ?? []).map((d) => ({ value: d.id, label: d.name })) as Option[] };
 }
 
-export function useLocations(enabled = true) {
-  const q = useQuery({ queryKey: ['locations'], queryFn: () => api.get<any[]>('/inventory/locations'), enabled, staleTime: 5 * 60_000 });
-  return { ...q, options: (q.data ?? []).map((l) => ({ value: l.id ?? l._id, label: l.name, hint: l.kind })) as Option[], list: q.data ?? [] };
-}
-
 export function useProjects(enabled = true) {
   const q = useQuery({ queryKey: ['projects', 'options'], queryFn: () => api.get<any[]>('/projects'), enabled, staleTime: 60_000 });
   return { ...q, options: (q.data ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.code })) as Option[] };

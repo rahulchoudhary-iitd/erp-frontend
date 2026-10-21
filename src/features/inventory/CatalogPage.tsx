@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderPlus, MapPin, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { FolderPlus, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,12 +10,11 @@ import { Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
-import { EmptyState, PageHeader, Switch } from '@/components/ui/misc';
+import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { readTable, toObjects } from '@/lib/csv';
 import { num } from '@/lib/format';
-import { useProjects } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from './shared';
 
@@ -23,13 +22,12 @@ import { ItemPicker } from './shared';
 function ItemModal({ item, tree, onClose }: { item: any | null; tree: any[]; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const locs = useQuery({ queryKey: ['locations'], queryFn: () => api.get<any[]>('/inventory/locations') });
   const isNew = item?.id === undefined;
-  const [f, setF] = useState<any>(() => ({ categoryId: item?.categoryId ?? '', name: item?.name ?? '', sku: item?.sku ?? '', unit: item?.unit ?? '', reorderLevel: item?.reorderLevel ?? '', openingQty: '', openingUnitCost: '', openingLocationId: '', description: item?.description ?? '' }));
+  const [f, setF] = useState<any>(() => ({ categoryId: item?.categoryId ?? '', name: item?.name ?? '', sku: item?.sku ?? '', unit: item?.unit ?? '', reorderLevel: item?.reorderLevel ?? '', openingQty: '', openingUnitCost: '', description: item?.description ?? '' }));
   const cats = tree.flatMap((g) => g.categories.map((c: any) => ({ value: c.id, label: c.name, hint: g.name })));
   const m = useMutation({
     mutationFn: () => isNew
-      ? api.post('/inventory/items', { categoryId: f.categoryId, name: f.name, sku: f.sku || undefined, unit: f.unit, description: f.description || undefined, reorderLevel: f.reorderLevel === '' ? undefined : +f.reorderLevel, openingQty: f.openingQty === '' ? undefined : +f.openingQty, openingUnitCost: f.openingUnitCost === '' ? undefined : +f.openingUnitCost, openingLocationId: f.openingLocationId || undefined })
+      ? api.post('/inventory/items', { categoryId: f.categoryId, name: f.name, sku: f.sku || undefined, unit: f.unit, description: f.description || undefined, reorderLevel: f.reorderLevel === '' ? undefined : +f.reorderLevel, openingQty: f.openingQty === '' ? undefined : +f.openingQty, openingUnitCost: f.openingUnitCost === '' ? undefined : +f.openingUnitCost })
       : api.patch(`/inventory/items/${item.id}`, { categoryId: f.categoryId, name: f.name, sku: f.sku, unit: f.unit, description: f.description, reorderLevel: f.reorderLevel === '' ? null : +f.reorderLevel }),
     onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: ['stock'] }); qc.invalidateQueries({ queryKey: ['item-search'] }); onClose(); }, onError: (e) => toast.error(e),
   });
@@ -44,7 +42,6 @@ function ItemModal({ item, tree, onClose }: { item: any | null; tree: any[]; onC
         {isNew && <>
           <Field label="Opening quantity"><Input type="number" min="0" step="any" value={f.openingQty} onChange={(e) => setF({ ...f, openingQty: e.target.value })} /></Field>
           <Field label="Opening unit cost"><Input type="number" min="0" step="any" value={f.openingUnitCost} onChange={(e) => setF({ ...f, openingUnitCost: e.target.value })} /></Field>
-          <Field label="Opening location" className="sm:col-span-2"><Select allowEmpty emptyLabel="Main store" value={f.openingLocationId} onChange={(v) => setF({ ...f, openingLocationId: v })} options={(locs.data ?? []).map((l) => ({ value: l.id, label: l.name }))} /></Field>
         </>}
         <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
       </div>
@@ -98,37 +95,6 @@ function ItemsTab() {
       </div>
       {editing && <ItemModal key={editing.id ?? 'new'} item={editing} tree={groups} onClose={() => setEditing(null)} />}
       <TreeModal kind={tree} tree={groups} onClose={() => setTree(null)} />
-    </div>
-  );
-}
-
-// ----------------------------------------------------------------------------- locations
-function LocationsTab() {
-  const toast = useToast();
-  const qc = useQueryClient();
-  const { options: projects } = useProjects();
-  const { data } = useQuery({ queryKey: ['locations', 'all'], queryFn: () => api.get<any[]>('/inventory/locations', { includeInactive: true }) });
-  const [edit, setEdit] = useState<any | null>(null);
-  const save = useMutation({
-    mutationFn: () => edit.id ? api.put(`/inventory/locations/${edit.id}`, { name: edit.name, code: edit.code || undefined, kind: edit.kind, projectId: edit.projectId || null, isDefault: !!edit.isDefault, active: edit.active !== false }) : api.post('/inventory/locations', { name: edit.name, code: edit.code || undefined, kind: edit.kind, projectId: edit.projectId || undefined, isDefault: !!edit.isDefault }),
-    onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: ['locations'] }); setEdit(null); }, onError: (e) => toast.error(e),
-  });
-  return (
-    <div className="space-y-3">
-      <div className="flex justify-end"><Button onClick={() => setEdit({ kind: 'store', name: '' })}><Plus />New location</Button></div>
-      <Card className="divide-y">{(data ?? []).map((l) => (
-        <div key={l.id} className="flex items-center gap-3 px-4 py-3"><MapPin className="h-4 w-4 text-muted" /><div className="min-w-0 flex-1"><p className="font-medium">{l.name} {l.isDefault && <Badge tone="brand">Default</Badge>} {!l.active && <Badge>Inactive</Badge>}</p><p className="text-xs text-muted">{l.kind}{l.code ? ` · ${l.code}` : ''}</p></div><Button size="icon-sm" variant="ghost" onClick={() => setEdit(l)}><Pencil /></Button></div>
-      ))}</Card>
-      <Modal open={!!edit} onOpenChange={(o) => !o && setEdit(null)} title={edit?.id ? 'Edit location' : 'New location'} footer={<><Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button><Button loading={save.isPending} disabled={!edit?.name} onClick={() => save.mutate()}>Save</Button></>}>
-        {edit && <div className="space-y-4">
-          <Field label="Name" required><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-          <div className="grid gap-4 sm:grid-cols-2"><Field label="Code"><Input value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} /></Field>
-            <Field label="Kind"><Select value={edit.kind} onChange={(v) => setEdit({ ...edit, kind: v })} options={['store', 'site', 'floor', 'other'].map((k) => ({ value: k, label: k }))} /></Field></div>
-          <Field label="Linked project"><Combobox clearable value={edit.projectId ?? ''} onChange={(v) => setEdit({ ...edit, projectId: v })} options={projects} placeholder="None" /></Field>
-          <label className="flex items-center gap-2 text-sm"><Switch checked={!!edit.isDefault} onCheckedChange={(v) => setEdit({ ...edit, isDefault: v })} />Default store (where requests are fulfilled from)</label>
-          {edit.id && <label className="flex items-center gap-2 text-sm"><Switch checked={edit.active !== false} onCheckedChange={(v) => setEdit({ ...edit, active: v })} />Active</label>}
-        </div>}
-      </Modal>
     </div>
   );
 }
@@ -190,10 +156,10 @@ function ImportTab() {
 export default function CatalogPage() {
   return (
     <>
-      <PageHeader title="Catalog & locations" description="Items, categories, stock locations and bills of materials." />
+      <PageHeader title="Catalog" description="Items, categories and bills of materials." />
       <Tabs defaultValue="items">
-        <TabsList><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="locations">Locations</TabsTrigger><TabsTrigger value="boms">Bills of materials</TabsTrigger><TabsTrigger value="import">Import</TabsTrigger></TabsList>
-        <TabsContent value="items"><ItemsTab /></TabsContent><TabsContent value="locations"><LocationsTab /></TabsContent><TabsContent value="boms"><BomsTab /></TabsContent><TabsContent value="import"><ImportTab /></TabsContent>
+        <TabsList><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="boms">Bills of materials</TabsTrigger><TabsTrigger value="import">Import</TabsTrigger></TabsList>
+        <TabsContent value="items"><ItemsTab /></TabsContent><TabsContent value="boms"><BomsTab /></TabsContent><TabsContent value="import"><ImportTab /></TabsContent>
       </Tabs>
     </>
   );

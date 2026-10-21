@@ -34,6 +34,13 @@ const InvoiceView = lazy(() => import('@/features/billing/Billing').then((m) => 
 const LabourPage = lazy(() => import('@/features/labour/Labour'));
 const ReportsPage = lazy(() => import('@/features/reports/Reports'));
 const ContentPage = lazy(() => import('@/features/content/Content'));
+const SitesPage = lazy(() => import('@/features/execution/Sites'));
+const ExecRequestsPage = lazy(() => import('@/features/execution/Requests'));
+const ExecRequestDetail = lazy(() => import('@/features/execution/Requests').then((m) => ({ default: m.ExecRequestDetail })));
+const ExecDispatches = lazy(() => import('@/features/execution/Dispatches'));
+const ExecStore = lazy(() => import('@/features/execution/Store'));
+const ExecPurchases = lazy(() => import('@/features/execution/Purchases'));
+const ExecReturns = lazy(() => import('@/features/execution/Returns'));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -83,6 +90,13 @@ export const router = createBrowserRouter([
           { path: 'labour', element: el(LabourPage, { module: 'labour', perms: ['labour.view', 'labour.log'] }) },
           { path: 'reports', element: el(ReportsPage, { module: 'costing', perms: ['reports.cost'] }) },
           { path: 'content', element: el(ContentPage, { module: 'content', perms: ['content.view'] }) },
+          { path: 'execution', element: el(SitesPage, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure', 'execution.assign'] }) },
+          { path: 'execution/requests', element: el(ExecRequestsPage, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure'] }) },
+          { path: 'execution/requests/:id', element: el(ExecRequestDetail, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure'] }) },
+          { path: 'execution/dispatches', element: el(ExecDispatches, { module: 'execution', perms: ['execution.request', 'execution.store'] }) },
+          { path: 'execution/store', element: el(ExecStore, { module: 'execution', perms: ['execution.view_all', 'execution.store', 'execution.catalog', 'execution.procure', 'execution.allocate'] }) },
+          { path: 'execution/purchases', element: el(ExecPurchases, { module: 'execution', perms: ['execution.view_all', 'execution.procure', 'execution.allocate', 'execution.store'] }) },
+          { path: 'execution/returns', element: el(ExecReturns, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure'] }) },
           { path: 'platform/enterprises', element: el(EnterprisesPage, { superOnly: true }) },
           { path: 'platform/enterprises/:id', element: el(EnterpriseDetailPage, { superOnly: true }) },
           { path: 'platform/modules', element: el(ModuleCatalogPage, { superOnly: true }) },

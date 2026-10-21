@@ -19,7 +19,7 @@ export const Badge = ({ className, tone, dot, ...p }: HTMLAttributes<HTMLSpanEle
 /** Maps the many status strings used across modules to a colour. */
 const TONES: Record<string, Tone> = {
   active: 'ok', approved: 'ok', paid: 'ok', done: 'ok', present: 'ok', received: 'ok', fully_received: 'ok', fully_provided: 'ok', completed: 'ok', published: 'ok', online: 'ok', issued: 'info', grace: 'info', partially_received: 'info', partially_provided: 'info', in_progress: 'info', partially_paid: 'info', dispatched: 'info', awaiting_purchase: 'warn',
-  pending: 'warn', pending_approval: 'warn', invited: 'warn', held: 'warn', draft: 'neutral', short: 'warn', missing_punch: 'warn', working: 'info', blocked: 'bad', rejected: 'bad', absent: 'bad', cancelled: 'neutral', disabled: 'neutral', suspended: 'bad', overdue: 'bad', deducted: 'bad', leave: 'brand', holiday: 'brand', weekly_off: 'neutral', upcoming: 'neutral', na: 'neutral', open: 'info', closed: 'neutral', offline: 'neutral', on_hold: 'warn', planning: 'neutral',
+  pending: 'warn', pending_approval: 'warn', invited: 'warn', held: 'warn', draft: 'neutral', short: 'warn', missing_punch: 'warn', working: 'info', blocked: 'bad', rejected: 'bad', absent: 'bad', cancelled: 'neutral', disabled: 'neutral', suspended: 'bad', overdue: 'bad', deducted: 'bad', leave: 'brand', holiday: 'brand', weekly_off: 'neutral', upcoming: 'neutral', na: 'neutral', open: 'info', closed: 'neutral', offline: 'neutral', on_hold: 'warn', planning: 'neutral', quoted: 'info', declined: 'bad', approved_store: 'ok', approved_vendor: 'ok',
 };
 export const StatusBadge = ({ status, label }: { status?: string | null; label?: string }) => {
   const s = status ?? '';

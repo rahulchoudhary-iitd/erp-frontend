@@ -1,0 +1,156 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Banknote, FileText, Plus, Send, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { StatusBadge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Combobox } from '@/components/ui/combobox';
+import { DataTable } from '@/components/ui/data-table';
+import { Modal } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Input, Textarea } from '@/components/ui/input';
+import { PageHeader, Skeleton, Stat } from '@/components/ui/misc';
+import { Select } from '@/components/ui/select';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { fmtDate, money, num, titleCase, todayYmd } from '@/lib/format';
+import { idOf, useProjects } from '@/lib/queries';
+import { useToast } from '@/lib/toast';
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// ----------------------------------------------------------------------------- list
+export default function BillingPage() {
+  const { can } = useAuth();
+  const nav = useNavigate();
+  const [status, setStatus] = useState('');
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const rec = useQuery({ queryKey: ['receivables'], queryFn: () => api.get('/billing/receivables') });
+  const { data, isLoading } = useQuery({ queryKey: ['invoices', status, q, page], queryFn: () => api.get('/billing/invoices', { status: status || undefined, q: q || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  const b = rec.data?.buckets;
+  return (
+    <>
+      <PageHeader title="Billing" description="Invoices, payments and what customers owe you." actions={can('billing.manage') && <Button asChild><Link to="/billing/new"><Plus />New invoice</Link></Button>} />
+      <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Outstanding" value={money(rec.data?.total ?? 0, { compact: true })} hint={`${rec.data?.openInvoices ?? 0} open invoices`} icon={Banknote} />
+        <Stat label="Not yet due" value={money(b?.current ?? 0, { compact: true })} tone="ok" />
+        <Stat label="1–30 days late" value={money(b?.d1_30 ?? 0, { compact: true })} tone="warn" />
+        <Stat label="Over 30 days late" value={money((b?.d31_60 ?? 0) + (b?.d61_plus ?? 0), { compact: true })} tone="bad" />
+      </div>
+      <div className="mb-3 flex flex-wrap gap-3"><div className="w-64"><Input placeholder="Search customer or number…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+        <div className="w-44"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['draft', 'issued', 'partially_paid', 'paid', 'cancelled'].map((s) => ({ value: s, label: titleCase(s) }))} /></div></div>
+      <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/billing/${idOf(r)}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No invoices yet' }}
+        columns={[
+          { header: 'Invoice', accessorKey: 'invoiceNumber', cell: ({ row: { original: i } }: any) => <span className="font-medium">{i.invoiceNumber ?? 'Draft'}</span> },
+          { header: 'Customer', accessorKey: 'customerName', cell: ({ row: { original: i } }: any) => <div><p>{i.customerName}</p><p className="text-xs text-muted">{i.projectName}</p></div> },
+          { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
+          { header: 'Due', accessorKey: 'dueDate', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
+          { header: 'Total', accessorKey: 'totalAmount', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular font-medium">{money(getValue())}</span> },
+          { header: 'Balance', accessorFn: (i: any) => i.totalAmount - i.paidAmount, meta: { className: 'text-right' }, cell: ({ getValue, row }: any) => <span className="tabular text-muted">{['draft', 'cancelled'].includes(row.original.status) ? '—' : money(getValue())}</span> },
+        ] as any} />
+    </>
+  );
+}
+
+// ----------------------------------------------------------------------------- editor
+export function InvoiceEditor() {
+  const { id } = useParams();
+  const [sp] = useSearchParams();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const { options: projects } = useProjects();
+  const { me } = useAuth();
+  const existing = useQuery({ queryKey: ['invoice', id], queryFn: () => api.get(`/billing/invoices/${id}`), enabled: !!id });
+  const [f, setF] = useState<any>({ projectId: sp.get('project') ?? '', customerName: '', customerContact: '', customerGstin: '', customerAddress: '', taxTreatment: 'intra_state', taxRatePercent: me?.enterprise?.settings.defaultTaxPercent ?? 18, dueDate: '', notes: '', lines: [{ description: '', hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: '' }] });
+  useEffect(() => { const i = existing.data; if (i) setF({ projectId: i.projectId, customerName: i.customerName, customerContact: i.customerContact ?? '', customerGstin: i.customerGstin ?? '', customerAddress: i.customerAddress ?? '', taxTreatment: i.taxTreatment, taxRatePercent: i.taxRatePercent, dueDate: i.dueDate ?? '', notes: i.notes ?? '', lines: i.lines.map((l: any) => ({ description: l.description, hsn: l.hsn ?? '', qty: String(l.qty), unitPrice: String(l.unitPrice), taxPercent: l.taxPercent ?? '', deliverableId: l.deliverableId ?? '' })) }); }, [existing.data]);
+  const billable = useQuery({ queryKey: ['billable', f.projectId], queryFn: () => api.get(`/billing/billable/${f.projectId}`), enabled: !!f.projectId });
+  useEffect(() => { const p = billable.data?.project; if (p && !id && !f.customerName && p.customer) setF((x: any) => ({ ...x, customerName: p.customer })); }, [billable.data]); // eslint-disable-line
+  const set = (i: number, p: any) => setF({ ...f, lines: f.lines.map((l: any, j: number) => (j === i ? { ...l, ...p } : l)) });
+  const sub = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * (+l.unitPrice || 0), 0);
+  const tax = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * (+l.unitPrice || 0) * ((l.taxPercent === '' ? +f.taxRatePercent : +l.taxPercent) / 100), 0);
+  const valid = f.projectId && f.customerName && f.lines.some((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '');
+  const body = () => ({ ...(id ? {} : { projectId: f.projectId }), customerName: f.customerName, customerContact: f.customerContact || undefined, customerGstin: f.customerGstin || undefined, customerAddress: f.customerAddress || undefined, taxTreatment: f.taxTreatment, taxRatePercent: +f.taxRatePercent, dueDate: f.dueDate || undefined, notes: f.notes || undefined, lines: f.lines.filter((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '').map((l: any) => ({ description: l.description, hsn: l.hsn || undefined, qty: +l.qty, unitPrice: +l.unitPrice, taxPercent: l.taxPercent === '' ? undefined : +l.taxPercent, deliverableId: l.deliverableId || undefined })) });
+  const save = useMutation({ mutationFn: () => (id ? api.patch(`/billing/invoices/${id}`, body()) : api.post('/billing/invoices', body())), onSuccess: (r: any) => { toast.success('Draft saved'); qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['invoice'] }); nav(`/billing/${idOf(r)}`); }, onError: (e) => toast.error(e) });
+  return (
+    <>
+      <PageHeader back={<Link to="/billing" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Billing</Link>} title={id ? 'Edit draft invoice' : 'New invoice'} actions={<Button loading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>Save draft</Button>} />
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="space-y-5">
+          <Card className="grid gap-4 p-5 sm:grid-cols-2">
+            <Field label="Project" required><Combobox disabled={!!id} value={f.projectId} onChange={(v) => setF({ ...f, projectId: v })} options={projects} placeholder="Choose project" /></Field>
+            <Field label="Due date"><Input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} /></Field>
+            <Field label="Customer" required><Input value={f.customerName} onChange={(e) => setF({ ...f, customerName: e.target.value })} /></Field>
+            <Field label="GSTIN"><Input value={f.customerGstin} onChange={(e) => setF({ ...f, customerGstin: e.target.value })} /></Field>
+            <Field label="Contact"><Input value={f.customerContact} onChange={(e) => setF({ ...f, customerContact: e.target.value })} /></Field>
+            <Field label="Address"><Input value={f.customerAddress} onChange={(e) => setF({ ...f, customerAddress: e.target.value })} /></Field>
+          </Card>
+          <Card className="p-5">
+            <div className="mb-3 flex items-center justify-between"><p className="font-semibold">Line items</p><div className="flex gap-2">
+              {billable.data?.deliverables.length ? <div className="w-56"><Select placeholder="Add from deliverable…" value="" onChange={(v) => { const d = billable.data.deliverables.find((x: any) => x.id === v); if (d) setF({ ...f, lines: [...f.lines.filter((l: any) => l.description), { description: d.name, hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: d.id }] }); }} options={billable.data.deliverables.map((d: any) => ({ value: d.id, label: d.name, hint: `cost ${money(d.totalCost)}` }))} /></div> : null}
+              <Button size="sm" variant="outline" onClick={() => setF({ ...f, lines: [...f.lines, { description: '', hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: '' }] })}><Plus />Line</Button></div></div>
+            <div className="space-y-2">{f.lines.map((l: any, i: number) => (
+              <div key={i} className="grid grid-cols-[minmax(0,1fr)_5rem_5rem_6rem_4.5rem_auto] items-center gap-2">
+                <Input placeholder="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} /><Input placeholder="HSN" value={l.hsn} onChange={(e) => set(i, { hsn: e.target.value })} /><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /><Input type="number" min="0" step="any" placeholder="Rate" value={l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} /><Input type="number" min="0" step="any" placeholder={`${f.taxRatePercent}%`} value={l.taxPercent} onChange={(e) => set(i, { taxPercent: e.target.value })} />
+                <Button size="icon-sm" variant="ghost" className="text-bad" disabled={f.lines.length === 1} onClick={() => setF({ ...f, lines: f.lines.filter((_: any, j: number) => j !== i) })}><Trash2 /></Button></div>
+            ))}</div>
+            <p className="mt-2 text-xs text-muted">Tax % per line is optional; blank uses the invoice rate.</p>
+          </Card>
+          <Field label="Notes / terms"><Textarea rows={3} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        </div>
+        <Card className="h-fit space-y-4 p-5">
+          <Field label="Tax treatment"><Select value={f.taxTreatment} onChange={(v) => setF({ ...f, taxTreatment: v })} options={[{ value: 'intra_state', label: 'Within state (CGST + SGST)' }, { value: 'inter_state', label: 'Between states (IGST)' }]} /></Field>
+          <Field label="Default tax %"><Input type="number" min="0" max="100" step="any" value={f.taxRatePercent} onChange={(e) => setF({ ...f, taxRatePercent: e.target.value })} /></Field>
+          <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt className="text-muted">Subtotal</dt><dd className="tabular">{money(r2(sub))}</dd></div><div className="flex justify-between"><dt className="text-muted">Tax</dt><dd className="tabular">{money(r2(tax))}</dd></div><div className="flex justify-between border-t pt-2 text-base font-semibold"><dt>Total</dt><dd className="tabular">{money(r2(sub + tax))}</dd></div></dl>
+        </Card>
+      </div>
+    </>
+  );
+}
+
+// ----------------------------------------------------------------------------- view / print
+export function InvoiceView() {
+  const { id } = useParams();
+  const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data: i } = useQuery({ queryKey: ['invoice', id], queryFn: () => api.get(`/billing/invoices/${id}`) });
+  const [paying, setPaying] = useState(false);
+  const [p, setP] = useState<any>({ amount: '', method: 'bank_transfer', reference: '', paidOn: todayYmd(), notes: '' });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['invoice'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['receivables'] }); };
+  const issue = useMutation({ mutationFn: () => api.post(`/billing/invoices/${id}/issue`), onSuccess: () => { toast.success('Invoice issued'); refresh(); }, onError: (e) => toast.error(e) });
+  const cancel = useMutation({ mutationFn: () => api.post(`/billing/invoices/${id}/cancel`), onSuccess: refresh, onError: (e) => toast.error(e) });
+  const pay = useMutation({ mutationFn: () => api.post(`/billing/invoices/${id}/payments`, { amount: +p.amount, method: p.method, reference: p.reference || undefined, paidOn: p.paidOn, notes: p.notes || undefined }), onSuccess: () => { toast.success('Payment recorded'); setPaying(false); refresh(); }, onError: (e) => toast.error(e) });
+  if (!i) return <Skeleton className="h-96" />;
+  const s = i.seller ?? {};
+  const bal = r2(i.totalAmount - i.paidAmount);
+  const canPay = ['issued', 'partially_paid'].includes(i.status) && can('billing.payments');
+  return (
+    <>
+      <div className="print:hidden"><PageHeader back={<Link to="/billing" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Billing</Link>} title={<span className="flex items-center gap-3">{i.invoiceNumber ?? 'Draft invoice'}<StatusBadge status={i.status} /></span>}
+        actions={<><Button variant="outline" onClick={() => window.print()}><FileText />Print</Button>
+          {i.status === 'draft' && can('billing.manage') && <><Button variant="outline" asChild><Link to={`/billing/${id}/edit`}>Edit</Link></Button><Button loading={issue.isPending} onClick={() => issue.mutate()}><Send />Issue</Button></>}
+          {['draft', 'issued'].includes(i.status) && can('billing.manage') && <Button variant="ghost" className="text-bad" onClick={() => cancel.mutate()}>Cancel</Button>}
+          {canPay && <Button onClick={() => { setP({ ...p, amount: String(bal) }); setPaying(true); }}><Banknote />Record payment</Button>}</>} /></div>
+      <Card className="mx-auto max-w-4xl p-8 print:border-0 print:shadow-none">
+        <div className="flex justify-between"><div><p className="text-xl font-semibold">{s.legalName || s.name}</p><p className="text-sm text-muted">{[s.addressLine1, s.addressLine2, s.city, s.state, s.pincode].filter(Boolean).join(', ')}</p>{s.gstNumber && <p className="text-sm text-muted">GSTIN {s.gstNumber}</p>}</div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">TAX INVOICE</p><p className="text-sm text-muted">{i.invoiceNumber ?? 'DRAFT'}{i.issueDate ? ` · ${fmtDate(i.issueDate)}` : ''}</p>{i.dueDate && <p className="text-sm text-muted">Due {fmtDate(i.dueDate)}</p>}</div></div>
+        <div className="mt-6"><p className="text-xs font-semibold uppercase text-muted">Bill to</p><p className="font-medium">{i.customerName}</p><p className="text-sm text-muted">{i.customerAddress}</p>{i.customerGstin && <p className="text-sm text-muted">GSTIN {i.customerGstin}</p>}</div>
+        <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Description</th><th className="py-2">HSN</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th><th className="py-2 text-right">Tax</th><th className="py-2 text-right">Amount</th></tr></thead>
+          <tbody className="divide-y">{i.lines.map((l: any, k: number) => <tr key={k}><td className="py-2.5">{l.description}</td><td className="py-2.5 text-muted">{l.hsn}</td><td className="py-2.5 text-right tabular">{num(l.qty)}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular text-muted">{l.taxPercent ?? i.taxRatePercent}%</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td></tr>)}</tbody></table>
+        <dl className="ml-auto mt-4 w-64 space-y-1.5 text-sm"><div className="flex justify-between"><dt className="text-muted">Subtotal</dt><dd className="tabular">{money(i.subtotal)}</dd></div>
+          {i.taxTreatment === 'intra_state' ? <><div className="flex justify-between"><dt className="text-muted">CGST</dt><dd className="tabular">{money(i.cgst)}</dd></div><div className="flex justify-between"><dt className="text-muted">SGST</dt><dd className="tabular">{money(i.sgst)}</dd></div></> : <div className="flex justify-between"><dt className="text-muted">IGST</dt><dd className="tabular">{money(i.igst)}</dd></div>}
+          <div className="flex justify-between border-t pt-2 text-base font-semibold"><dt>Total</dt><dd className="tabular">{money(i.totalAmount)}</dd></div>
+          {i.paidAmount > 0 && <><div className="flex justify-between text-ok"><dt>Paid</dt><dd className="tabular">{money(i.paidAmount)}</dd></div><div className="flex justify-between font-semibold"><dt>Balance</dt><dd className="tabular">{money(bal)}</dd></div></>}</dl>
+        {i.notes && <p className="mt-6 whitespace-pre-line text-sm text-muted">{i.notes}</p>}
+        {!!i.payments.length && <div className="mt-6 border-t pt-4 print:hidden"><p className="mb-2 text-sm font-semibold">Payments</p><ul className="divide-y text-sm">{i.payments.map((x: any, k: number) => <li key={k} className="flex justify-between py-2"><span>{fmtDate(x.paidOn)} · {titleCase(x.method)}{x.reference ? ` · ${x.reference}` : ''}</span><span className="tabular font-medium">{money(x.amount)}</span></li>)}</ul></div>}
+      </Card>
+      <Modal open={paying} onOpenChange={setPaying} size="sm" title="Record payment" description={`Balance ${money(bal)}`} footer={<><Button variant="ghost" onClick={() => setPaying(false)}>Cancel</Button><Button loading={pay.isPending} disabled={!(+p.amount > 0)} onClick={() => pay.mutate()}>Record</Button></>}>
+        <div className="space-y-4"><Field label="Amount"><Input type="number" min="0" step="any" value={p.amount} onChange={(e) => setP({ ...p, amount: e.target.value })} /></Field>
+          <Field label="Method"><Select value={p.method} onChange={(v) => setP({ ...p, method: v })} options={['cash', 'bank_transfer', 'upi', 'cheque', 'card', 'other'].map((m) => ({ value: m, label: titleCase(m) }))} /></Field>
+          <div className="grid grid-cols-2 gap-3"><Field label="Date"><Input type="date" value={p.paidOn} onChange={(e) => setP({ ...p, paidOn: e.target.value })} /></Field><Field label="Reference"><Input value={p.reference} onChange={(e) => setP({ ...p, reference: e.target.value })} /></Field></div></div>
+      </Modal>
+    </>
+  );
+}

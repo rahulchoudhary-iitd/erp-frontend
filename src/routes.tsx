@@ -28,6 +28,9 @@ const CatalogPage = lazy(() => import('@/features/inventory/CatalogPage'));
 const ProcurementPage = lazy(() => import('@/features/procurement/Procurement'));
 const VendorsPage = lazy(() => import('@/features/procurement/Procurement').then((m) => ({ default: m.VendorsPage })));
 const PoDetail = lazy(() => import('@/features/procurement/Procurement').then((m) => ({ default: m.PoDetail })));
+const BillingPage = lazy(() => import('@/features/billing/Billing'));
+const InvoiceEditor = lazy(() => import('@/features/billing/Billing').then((m) => ({ default: m.InvoiceEditor })));
+const InvoiceView = lazy(() => import('@/features/billing/Billing').then((m) => ({ default: m.InvoiceView })));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -70,6 +73,10 @@ export const router = createBrowserRouter([
           { path: 'procurement', element: el(ProcurementPage, { module: 'procurement', perms: ['procurement.view'] }) },
           { path: 'procurement/vendors', element: el(VendorsPage, { module: 'procurement', perms: ['procurement.view', 'procurement.vendors'] }) },
           { path: 'procurement/orders/:id', element: el(PoDetail, { module: 'procurement', perms: ['procurement.view'] }) },
+          { path: 'billing', element: el(BillingPage, { module: 'billing', perms: ['billing.view'] }) },
+          { path: 'billing/new', element: el(InvoiceEditor, { module: 'billing', perms: ['billing.manage'] }) },
+          { path: 'billing/:id', element: el(InvoiceView, { module: 'billing', perms: ['billing.view'] }) },
+          { path: 'billing/:id/edit', element: el(InvoiceEditor, { module: 'billing', perms: ['billing.manage'] }) },
           { path: 'platform/enterprises', element: el(EnterprisesPage, { superOnly: true }) },
           { path: 'platform/enterprises/:id', element: el(EnterpriseDetailPage, { superOnly: true }) },
           { path: 'platform/modules', element: el(ModuleCatalogPage, { superOnly: true }) },

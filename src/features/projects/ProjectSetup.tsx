@@ -105,6 +105,9 @@ export default function ProjectSetup() {
   const qc = useQueryClient();
   const wfs = useQuery({ queryKey: ['workflows'], queryFn: () => api.get<any[]>('/project-setup/workflows') });
   const tpls = useQuery({ queryKey: ['project-templates'], queryFn: () => api.get<any[]>('/project-setup/templates') });
+  const library = useQuery({ queryKey: ['template-library'], queryFn: () => api.get<any[]>('/project-setup/template-library') });
+  const install = useMutation({ mutationFn: (key: string) => api.post(`/project-setup/template-library/${key}/install`), onSuccess: () => { toast.success('Template installed'); qc.invalidateQueries({ queryKey: ['project-templates'] }); }, onError: (e) => toast.error(e) });
+  const installed = new Set((tpls.data ?? []).map((t) => t.name));
   const [wf, setWf] = useState<any | null>(null);
   const [tp, setTp] = useState<any | null>(null);
   const [delT, setDelT] = useState<any | null>(null);
@@ -122,7 +125,9 @@ export default function ProjectSetup() {
           ))}</div>
         </TabsContent>
         <TabsContent value="templates">
-          <div className="mb-4 flex justify-end"><Button onClick={() => setTp({})}><Plus />New template</Button></div>
+          <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+            {library.data?.filter((l) => !installed.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount})</Button>)}
+            <Button onClick={() => setTp({})}><Plus />New template</Button></div>
           {!tpls.data?.length ? <Card><EmptyState icon={Workflow} title="No templates yet" description="A template lists the deliverables (and what depends on what) a type of project always needs." /></Card> : (
             <div className="grid gap-4 md:grid-cols-2">{tpls.data.map((t) => (
               <Card key={idOf(t)} className="p-5"><div className="flex items-start justify-between"><div><h3 className="font-semibold">{t.name}</h3>{t.description && <p className="mt-0.5 text-sm text-muted">{t.description}</p>}</div><div className="flex gap-1"><Button variant="ghost" size="icon-sm" onClick={() => setTp(t)}><Pencil /></Button><Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => setDelT(t)}><Trash2 /></Button></div></div><p className="mt-3 text-xs text-muted">{t.items.length} deliverables · {t.items.filter((i: any) => i.dependsOn.length).length} with dependencies</p></Card>

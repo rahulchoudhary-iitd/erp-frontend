@@ -209,11 +209,11 @@ function ApplyTemplateModal({ projectId, open, onClose }: { projectId: string; o
   const templates = useQuery({ queryKey: ['project-templates'], queryFn: () => api.get<any[]>('/project-setup/templates'), enabled: open });
   const chosen = templates.data?.find((t) => idOf(t) === tid);
   const m = useMutation({
-    mutationFn: () => api.post<{ added: number; skipped: number }>(`/projects/${projectId}/apply-template/${tid}`),
-    onSuccess: (r) => { toast.success(r.added ? `Added ${r.added} deliverable${r.added === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} already there)` : ''}` : 'Nothing new to add - every item is already in this project'); qc.invalidateQueries({ queryKey: ['deliverables'] }); qc.invalidateQueries({ queryKey: ['project'] }); qc.invalidateQueries({ queryKey: ['projects'] }); setTid(''); onClose(); }, onError: (e) => toast.error(e),
+    mutationFn: () => api.post<{ added: number; skipped: number; tracker?: boolean }>(`/projects/${projectId}/apply-template/${tid}`),
+    onSuccess: (r) => { toast.success(r.added ? `Added ${r.added} deliverable${r.added === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} already there)` : ''}${r.tracker ? ' and set up the tracker' : ''}` : r.tracker ? 'Tracker set up. Every deliverable was already in this project' : 'Nothing new to add - every item is already in this project'); qc.invalidateQueries({ queryKey: ['deliverables'] }); qc.invalidateQueries({ queryKey: ['project'] }); qc.invalidateQueries({ queryKey: ['tracker'] }); qc.invalidateQueries({ queryKey: ['projects'] }); setTid(''); onClose(); }, onError: (e) => toast.error(e),
   });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Apply a template" description="Add a template's deliverables, with their dependencies, to this project. Items the project already has (same name) are left alone."
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Apply a template" description="Add a template's deliverables, with their dependencies, to this project. Items the project already has (same name) are left alone. If the template has a tracker and this project has none yet, the tracker is set up too."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!tid} onClick={() => m.mutate()}>Add deliverables</Button></>}>
       <div className="space-y-3">
         <Field label="Template"><Select value={tid} onChange={setTid} options={(templates.data ?? []).map((t) => ({ value: idOf(t), label: t.name, hint: `${t.items.length} items` }))} placeholder={templates.isLoading ? 'Loading…' : 'Choose a template'} /></Field>

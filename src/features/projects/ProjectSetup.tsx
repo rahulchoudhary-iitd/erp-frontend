@@ -80,6 +80,9 @@ function TrackerTemplates() {
   const toast = useToast();
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
+  const library = useQuery({ queryKey: ['tracker-library'], queryFn: () => api.get<any[]>('/project-setup/tracker-library') });
+  const install = useMutation({ mutationFn: (key: string) => api.post(`/project-setup/tracker-library/${key}/install`), onSuccess: () => { toast.success('Tracker template installed'); qc.invalidateQueries({ queryKey: ['tracker-templates'] }); qc.invalidateQueries({ queryKey: ['project-templates'] }); }, onError: (e) => toast.error(e) });
+  const have = new Set((data ?? []).map((t) => t.name));
   const [edit, setEdit] = useState<any | null>(null);
   const [name, setName] = useState('');
   const [v, setV] = useState<TrackerData>({ statusOptions: [], stages: [] });
@@ -88,7 +91,7 @@ function TrackerTemplates() {
   const save = useMutation({ mutationFn: () => (edit.id ?? edit._id ? api.put(`/project-setup/tracker-templates/${idOf(edit)}`, { name, ...v }) : api.post('/project-setup/tracker-templates', { name, ...v })), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tracker-templates'] }); setEdit(null); }, onError: (e) => toast.error(e) });
   return (
     <>
-      <div className="mb-4 flex justify-end"><Button onClick={() => setEdit({ statusOptions: ['Design', 'Drawing', 'Selection', 'Procurement', 'Execution'], stages: [] })}><Plus />New tracker template</Button></div>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">{library.data?.filter((l) => !have.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount} items)</Button>)}<Button onClick={() => setEdit({ statusOptions: ['Design', 'Drawing', 'Selection', 'Procurement', 'Execution'], stages: [] })}><Plus />New tracker template</Button></div>
       {!data?.length ? <Card><EmptyState icon={ClipboardList} title="No tracker templates" description="Define a reusable checklist of stages and items, then apply it to any project." /></Card> : (
         <div className="grid gap-4 md:grid-cols-2">{data.map((t) => <Card key={idOf(t)} className="flex items-center gap-4 p-4"><div className="min-w-0 flex-1"><p className="font-medium">{t.name}</p><p className="text-xs text-muted">{t.stages.length} stages · {t.statusOptions.length} phases</p></div><Button variant="ghost" size="icon-sm" onClick={() => setEdit(t)}><Pencil /></Button><Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => setDel(t)}><Trash2 /></Button></Card>)}</div>
       )}

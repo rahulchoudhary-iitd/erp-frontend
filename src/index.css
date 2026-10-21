@@ -1,0 +1,47 @@
+@import '@fontsource-variable/inter';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: 248 249 252; --surface: 255 255 255; --surface-2: 244 246 250; --border: 228 231 238; --border-strong: 203 208 220;
+  --fg: 15 23 42; --muted: 100 116 139; --subtle: 148 163 184;
+  --brand: 79 70 229; --brand-fg: 255 255 255; --brand-soft: 238 240 255; --brand-strong: 55 48 163;
+  --ok: 5 150 105; --ok-soft: 220 252 238; --warn: 217 119 6; --warn-soft: 254 243 219;
+  --bad: 220 38 38; --bad-soft: 254 226 226; --info: 2 132 199; --info-soft: 224 242 254;
+  --shadow: 15 23 42;
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  --bg: 10 12 18; --surface: 18 21 30; --surface-2: 25 29 40; --border: 38 43 58; --border-strong: 58 65 84;
+  --fg: 232 236 245; --muted: 148 158 178; --subtle: 100 110 130;
+  --brand: 129 140 248; --brand-fg: 12 14 30; --brand-soft: 30 33 70; --brand-strong: 165 172 255;
+  --ok: 52 211 153; --ok-soft: 10 50 38; --warn: 251 191 36; --warn-soft: 56 40 8;
+  --bad: 248 113 113; --bad-soft: 62 20 20; --info: 56 189 248; --info-soft: 8 40 60;
+  --shadow: 0 0 0;
+  color-scheme: dark;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { @apply bg-bg text-fg font-sans antialiased; font-feature-settings: 'cv11', 'ss01'; }
+  * { @apply border-border; }
+  ::selection { background: rgb(var(--brand) / 0.25); }
+  :focus-visible { @apply outline-none ring-2 ring-brand/60 ring-offset-1 ring-offset-bg; }
+  input[type='date'], input[type='time'], input[type='datetime-local'] { color-scheme: inherit; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: rgb(var(--border-strong)); border-radius: 8px; border: 2px solid rgb(var(--bg)); }
+}
+@layer components {
+  .card { @apply rounded-xl border bg-surface shadow-card; }
+  .tabular { font-variant-numeric: tabular-nums; }
+  .skeleton { @apply relative overflow-hidden rounded-md bg-surface-2; }
+  .skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(var(--fg) / 0.06), transparent); animation: shimmer 1.4s infinite; }
+}
+@media print {
+  body { background: #fff !important; color: #000 !important; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  .card { box-shadow: none !important; border-color: #ddd !important; }
+}
+.print-only { display: none; }

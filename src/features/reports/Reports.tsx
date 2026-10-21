@@ -1,0 +1,125 @@
+import { useQuery } from '@tanstack/react-query';
+import { Download } from 'lucide-react';
+import { useState } from 'react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Combobox } from '@/components/ui/combobox';
+import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
+import { EmptyState, PageHeader, Skeleton, Stat } from '@/components/ui/misc';
+import { api } from '@/lib/api';
+import { fmtDate, money, num, toYmd } from '@/lib/format';
+import { useProjects } from '@/lib/queries';
+import { useToast } from '@/lib/toast';
+import { useSearchParams } from 'react-router-dom';
+
+const MONEY_COLS = /cost|amount|value|price|rate/i;
+
+function TableView({ data, loading }: { data?: { columns: string[]; rows: any[][]; totals?: Record<string, number> }; loading?: boolean }) {
+  if (loading || !data) return <Skeleton className="h-48" />;
+  if (!data.rows.length) return <EmptyState title="Nothing to show for this period" />;
+  return (
+    <Card className="overflow-auto">
+      <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr>{data.columns.map((c) => <th key={c} className={`px-4 py-2.5 ${MONEY_COLS.test(c) || c === 'Qty' ? 'text-right' : ''}`}>{c}</th>)}</tr></thead>
+        <tbody className="divide-y">{data.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j} className={`px-4 py-2.5 ${typeof v === 'number' ? 'text-right tabular' : ''}`}>{typeof v === 'number' ? (MONEY_COLS.test(data.columns[j]) ? money(v) : num(v)) : v ?? '—'}</td>)}</tr>)}</tbody>
+        {data.totals && <tfoot className="border-t font-semibold"><tr><td className="px-4 py-3" colSpan={data.columns.length - 1}>Total</td><td className="px-4 py-3 text-right tabular">{money(Object.values(data.totals)[0])}</td></tr></tfoot>}</table>
+    </Card>
+  );
+}
+
+function ProjectCost() {
+  const { options } = useProjects();
+  const [sp, setSp] = useSearchParams();
+  const pid = sp.get('project') ?? '';
+  const { data, isLoading } = useQuery({ queryKey: ['project-cost', pid], queryFn: () => api.get(`/reports/projects/${pid}/cost`), enabled: !!pid });
+  const chart = (data?.deliverables ?? []).map((d: any) => ({ name: d.name.length > 14 ? `${d.name.slice(0, 13)}…` : d.name, Material: d.materialCost, Labour: d.laborCost }));
+  return (
+    <div className="space-y-5">
+      <div className="max-w-sm"><Combobox value={pid} onChange={(v) => setSp({ tab: 'project', project: v })} options={options} placeholder="Choose a project" /></div>
+      {!pid ? <EmptyState title="Pick a project" description="See where its money went, deliverable by deliverable." /> : isLoading || !data ? <Skeleton className="h-64" /> : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-4"><Stat label="Material" value={money(data.totals.materialCost, { compact: true })} /><Stat label="Labour" value={money(data.totals.laborCost, { compact: true })} /><Stat label="Site consumption" value={money(data.totals.directMaterialCost, { compact: true })} /><Stat label="Total cost" value={money(data.totals.totalCost, { compact: true })} hint={data.budgetUsedPct != null ? `${data.budgetUsedPct}% of budget` : undefined} tone={data.budgetUsedPct > 100 ? 'bad' : 'brand'} /></div>
+          <Card className="p-5"><p className="mb-3 text-sm font-semibold">Cost by deliverable</p>
+            <div className="h-64"><ResponsiveContainer><BarChart data={chart}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--border))" /><XAxis dataKey="name" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} /><YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={(v) => money(v, { compact: true })} width={56} /><RTooltip formatter={(v) => money(Number(v))} cursor={{ fill: 'rgb(var(--surface-2))' }} /><Bar dataKey="Material" stackId="a" fill="rgb(var(--brand))" radius={[0, 0, 0, 0]} /><Bar dataKey="Labour" stackId="a" fill="rgb(var(--info))" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>
+          <TableView data={{ columns: ['Deliverable', 'Status', 'Material cost', 'Labour cost', 'Total cost'], rows: data.deliverables.map((d: any) => [d.name, d.status, d.materialCost, d.laborCost, d.totalCost]) }} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function DeliverableCost({ id }: { id: string }) {
+  const { data, isLoading } = useQuery({ queryKey: ['deliverable-cost', id], queryFn: () => api.get(`/reports/deliverables/${id}/cost`) });
+  if (isLoading || !data) return <Skeleton className="h-64" />;
+  const d = data.deliverable;
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-3"><Stat label="Material" value={money(d.materialCost)} /><Stat label="Labour" value={money(d.laborCost)} /><Stat label="Total" value={money(d.totalCost)} /></div>
+      <p className="text-sm font-semibold">{d.name} — materials</p>
+      <TableView data={{ columns: ['Item', 'Issued', 'Returned', 'Wasted', 'Net value'], rows: data.materials.map((m: any) => [m.name, `${num(m.issuedQty)} ${m.unit}`, `${num(m.returnedQty)} ${m.unit}`, `${num(m.wastedQty)} ${m.unit}`, m.netValue]) }} />
+      <p className="text-sm font-semibold">Labour by stage</p>
+      <TableView data={{ columns: ['Stage', 'Hours', 'Labour cost'], rows: data.labourByStage.map((s: any) => [s.stage, s.hours, s.cost]) }} />
+    </div>
+  );
+}
+
+function RangeReport({ path, name }: { path: string; name: string }) {
+  const toast = useToast();
+  const today = new Date();
+  const [from, setFrom] = useState(toYmd(new Date(today.getFullYear(), today.getMonth(), 1)));
+  const [to, setTo] = useState(toYmd(today));
+  const { data, isLoading } = useQuery({ queryKey: ['report', path, from, to], queryFn: () => api.get(`/reports/${path}`, { from, to }) });
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3"><Input className="w-40" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /><span className="text-muted">to</span><Input className="w-40" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <Button variant="outline" onClick={async () => { try { await api.download(`/reports/${path}`, { from, to, format: 'xlsx' }); } catch (e) { toast.error(e); } }}><Download />Export</Button></div>
+      <TableView data={data} loading={isLoading} />
+    </div>
+  );
+}
+
+function Valuation() {
+  const toast = useToast();
+  const { data, isLoading } = useQuery({ queryKey: ['report', 'valuation'], queryFn: () => api.get('/reports/stock-valuation') });
+  return <div className="space-y-4"><Button variant="outline" onClick={async () => { try { await api.download('/reports/stock-valuation', { format: 'xlsx' }); } catch (e) { toast.error(e); } }}><Download />Export</Button><TableView data={data} loading={isLoading} /></div>;
+}
+
+function Pending() {
+  const { data, isLoading } = useQuery({ queryKey: ['report', 'pending'], queryFn: () => api.get('/reports/pending-receipts') });
+  if (isLoading || !data) return <Skeleton className="h-48" />;
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-2"><Stat label="Due from vendors" value={money(data.totals.vendorDueValue, { compact: true })} tone="warn" /><Stat label="In transit internally" value={money(data.totals.inTransitValue, { compact: true })} tone="info" /></div>
+      <p className="text-sm font-semibold">Awaiting from vendors</p>
+      <TableView data={{ columns: ['PO', 'Vendor', 'Item', 'Due qty', 'Value'], rows: data.vendorDue.map((r: any) => [r.poNumber, r.vendor, r.item, r.due, r.value]) }} />
+      <p className="text-sm font-semibold">Dispatched, not yet received</p>
+      <TableView data={{ columns: ['Item', 'Qty', 'From', 'To', 'Value'], rows: data.inTransit.map((r: any) => [r.item, r.qty, r.from, r.to, r.value]) }} />
+    </div>
+  );
+}
+
+function Wastage() {
+  const { data, isLoading } = useQuery({ queryKey: ['report', 'wastage'], queryFn: () => api.get('/reports/wastage') });
+  return <TableView loading={isLoading} data={data && { columns: ['Date', 'Item', 'Qty', 'Deliverable', 'Reason', 'Value'], rows: data.items.map((r: any) => [fmtDate(r.date), r.item, r.qty, r.deliverable, r.reason, r.value]) }} />;
+}
+
+export default function ReportsPage() {
+  const [sp, setSp] = useSearchParams();
+  const deliverable = sp.get('deliverable');
+  const tab = sp.get('tab') ?? (deliverable ? 'deliverable' : 'project');
+  return (
+    <>
+      <PageHeader title="Reports" description="Where the money went, what is owed and what is on the shelf." />
+      <Tabs value={tab} onValueChange={(t) => setSp({ tab: t })}>
+        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger>{deliverable && <TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>}<TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></TabsList>
+        <TabsContent value="project"><ProjectCost /></TabsContent>
+        {deliverable && <TabsContent value="deliverable"><DeliverableCost id={deliverable} /></TabsContent>}
+        <TabsContent value="purchases"><RangeReport path="purchases" name="Purchases" /></TabsContent>
+        <TabsContent value="valuation"><Valuation /></TabsContent>
+        <TabsContent value="pending"><Pending /></TabsContent>
+        <TabsContent value="wastage"><Wastage /></TabsContent>
+      </Tabs>
+    </>
+  );
+}

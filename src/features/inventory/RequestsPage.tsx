@@ -120,7 +120,7 @@ function ReturnsTab() {
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
     { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => (
       <div className="flex justify-end gap-1.5">
-        {r.status === 'pending' && can('inventory.approve') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}
+        {r.status === 'pending' && can('inventory.approve_return') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}
         {r.status === 'approved' && r.requestedBy === me?.user.id && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'dispatch' })}>Mark dispatched</Button>}
         {r.status === 'dispatched' && can('inventory.receive_return') && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive' })}>Receive</Button>}
         {['pending', 'approved'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button>}

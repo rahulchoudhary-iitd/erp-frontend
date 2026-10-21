@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Lock, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react';
+import { Copy, Lock, Plus, Search, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,7 @@ export default function RolesPage() {
   useEffect(() => { if (role) setDraft({ name: role.name, description: role.description ?? '', permissions: new Set(role.permissions) }); }, [role?.id, role?.permissions?.length, roles.dataUpdatedAt]);
 
   const dirty = !!role && !!draft && !role.isSystem && (draft.name !== role.name || (draft.description || '') !== (role.description || '') || draft.permissions.size !== role.permissions.length || role.permissions.some((p: string) => !draft.permissions.has(p)));
+  const starter = useMutation({ mutationFn: () => api.post<{ created: string[] }>('/roles/starter'), onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['roles'] }); toast.success(r.created.length ? `Added ${r.created.length} starter role${r.created.length === 1 ? '' : 's'}: ${r.created.join(', ')}` : 'You already have every starter role'); }, onError: (e) => toast.error(e) });
   const save = useMutation({ mutationFn: () => api.put(`/roles/${role.id}`, { name: draft!.name, description: draft!.description, permissions: [...draft!.permissions] }), onSuccess: () => { toast.success('Role saved', 'Changes apply within a minute.'); qc.invalidateQueries({ queryKey: ['roles'] }); }, onError: (e) => toast.error(e) });
   const create = useMutation({ mutationFn: (b: any) => api.post('/roles', b), onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['roles'] }); setSelId(r.id ?? r._id); setCreating(null); }, onError: (e) => toast.error(e) });
 
@@ -43,7 +44,7 @@ export default function RolesPage() {
 
   return (
     <>
-      <PageHeader title="Roles & access" description="Roles bundle permissions. The list below only shows features that are enabled for your enterprise." actions={manage && <Button onClick={() => setCreating({})}><Plus />New role</Button>} />
+      <PageHeader title="Roles & access" description="Roles bundle permissions. The list below only shows features that are enabled for your enterprise." actions={manage && <><Button variant="outline" loading={starter.isPending} onClick={() => starter.mutate()} title="Adds the standard studio, furniture, execution and social-media roles that are missing. Existing roles are not changed."><Sparkles />Add starter roles</Button><Button onClick={() => setCreating({})}><Plus />New role</Button></>} />
       <div className="grid gap-6 lg:grid-cols-[17rem_1fr]">
         <div className="space-y-1.5">
           {roles.isLoading ? [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />) : roles.data?.map((r) => (

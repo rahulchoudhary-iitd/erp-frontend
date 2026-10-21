@@ -33,6 +33,7 @@ const InvoiceEditor = lazy(() => import('@/features/billing/Billing').then((m) =
 const InvoiceView = lazy(() => import('@/features/billing/Billing').then((m) => ({ default: m.InvoiceView })));
 const LabourPage = lazy(() => import('@/features/labour/Labour'));
 const ReportsPage = lazy(() => import('@/features/reports/Reports'));
+const ContentPage = lazy(() => import('@/features/content/Content'));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -81,6 +82,7 @@ export const router = createBrowserRouter([
           { path: 'billing/:id/edit', element: el(InvoiceEditor, { module: 'billing', perms: ['billing.manage'] }) },
           { path: 'labour', element: el(LabourPage, { module: 'labour', perms: ['labour.view', 'labour.log'] }) },
           { path: 'reports', element: el(ReportsPage, { module: 'costing', perms: ['reports.cost'] }) },
+          { path: 'content', element: el(ContentPage, { module: 'content', perms: ['content.view'] }) },
           { path: 'platform/enterprises', element: el(EnterprisesPage, { superOnly: true }) },
           { path: 'platform/enterprises/:id', element: el(EnterpriseDetailPage, { superOnly: true }) },
           { path: 'platform/modules', element: el(ModuleCatalogPage, { superOnly: true }) },

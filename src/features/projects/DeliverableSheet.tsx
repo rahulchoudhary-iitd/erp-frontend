@@ -87,7 +87,6 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
     onSuccess: refresh,
     onError: (e: any) => { if (e?.code === 'BLOCKED_BY_DEPENDENCY' && manage) { if (confirm(`${e.message}\n\nOverride and continue anyway?`)) setStatus.mutate({ status: (setStatus.variables as any).status, force: true }); } else toast.error(e); },
   });
-  const unread = useQuery({ queryKey: ['unread', projectId], queryFn: () => api.get(`/projects/${projectId}/unread`), enabled: false });
   const st = workflow?.statuses?.find((s: any) => s.key === d?.status);
 
   return (
@@ -127,7 +126,6 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
         </Tabs>
       )}
       <Confirm open={del} onOpenChange={setDel} destructive title="Delete this deliverable?" description="Anything with cost or tracked time is archived instead, so the books stay correct." confirmLabel="Delete" onConfirm={async () => { try { await api.del(`/deliverables/${id}`); refresh(); onClose(); } catch (e) { toast.error(e); throw e; } }} />
-      <span hidden>{String(unread.status)}</span>
     </Sheet>
   );
 }

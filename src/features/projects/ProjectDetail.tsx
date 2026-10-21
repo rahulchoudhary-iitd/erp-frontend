@@ -2,12 +2,12 @@ import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, us
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CalendarDays, ClipboardList, GripVertical, KanbanSquare, List, Lock, MessageSquare, Pencil, Plus, Save } from 'lucide-react';
+import { AlertCircle, CalendarDays, ClipboardList, GripVertical, KanbanSquare, List, Lock, Pencil, Plus, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Combobox, MultiCombobox } from '@/components/ui/combobox';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Modal } from '@/components/ui/dialog';
@@ -19,11 +19,11 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
-import { fmtDate, money, todayYmd } from '@/lib/format';
+import { fmtDate, money } from '@/lib/format';
 import { useLocalState } from '@/lib/hooks';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
-import DeliverableSheet, { StatusPill } from './DeliverableSheet';
+import DeliverableSheet from './DeliverableSheet';
 import { PROJECT_STATUSES } from './ProjectsPage';
 import TrackerEditor, { type TrackerData } from './Tracker';
 
@@ -139,7 +139,6 @@ function Deliverables({ projectId }: { projectId: string }) {
         </DndContext>
       )}
       <DeliverableSheet id={sel} projectId={projectId} workflow={wf} siblings={list} onClose={() => setSp({})} />
-      <span hidden>{String(StatusPill)}{String(MessageSquare)}</span>
     </>
   );
 }
@@ -222,7 +221,6 @@ export default function ProjectDetail() {
         {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} budget={p.budget} /></TabsContent>}
       </Tabs>
       <EditProject p={p} open={edit} onClose={() => setEdit(false)} />
-      <span hidden>{String(Card)}{String(CardBody)}{String(CardHeader)}{String(todayYmd)}</span>
     </>
   );
 }

@@ -9,11 +9,8 @@ import { Combobox } from '@/components/ui/combobox';
 import { MonthNav } from '@/components/ui/date-picker';
 import { Input } from '@/components/ui/input';
 import { Avatar, EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
-import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
-import { cn } from '@/lib/cn';
-import { fmtDate, minutesLabel, toYmd } from '@/lib/format';
+import { fmtDate, minutesLabel } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
@@ -97,7 +94,6 @@ export default function TimePage() {
         </div>
         <Card className="h-fit"><CardHeader title="Month at a glance" />{cal.isLoading ? <Skeleton className="m-5 h-48" /> : <Heat year={ym.y} month={ym.m} data={cal.data ?? []} />}</Card>
       </div>
-      <span hidden>{String(cn)}{String(toYmd)}</span>
     </>
   );
 }
@@ -118,7 +114,6 @@ export function TeamTime() {
             <tbody>{data.entries.map((e: any) => <tr key={e.id} className="border-t"><td className="px-4 py-2.5 font-medium">{e.userName}</td><td className="px-4 py-2.5"><span className="block max-w-xs truncate">{e.title}</span>{e.deliverableName && <span className="text-xs text-muted">{e.deliverableName}</span>}</td><td className="px-4 py-2.5 text-muted">{fmtDate(e.date, 'd MMM')}</td><td className="px-4 py-2.5 text-right tabular">{minutesLabel(e.minutes)}</td></tr>)}</tbody></table></Card>
         </div>
       )}
-      <span hidden>{String(Select)}</span>
     </>
   );
 }

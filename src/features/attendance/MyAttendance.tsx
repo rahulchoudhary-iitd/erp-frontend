@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { addDays, format, getDay, startOfMonth } from 'date-fns';
+import { getDay, startOfMonth } from 'date-fns';
 import { CalendarClock, MapPin, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -13,11 +13,10 @@ import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Avatar, PageHeader, Skeleton, Stat } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
-import { Tooltip } from '@/components/ui/menus';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
-import { fmtDate, hm12, minutesLabel, toYmd, ymd } from '@/lib/format';
+import { fmtDate, hm12, minutesLabel, toYmd } from '@/lib/format';
 import { usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import CheckInCard from './CheckInCard';
@@ -171,7 +170,6 @@ export default function MyAttendance() {
         </div>
       </div>
       <DaySheet day={selDay} userId={userId} onClose={() => setSelDay(null)} canAdjust={can('attendance.adjust')} isMe={isMe} canRequest={can('attendance.self')} />
-      <span hidden>{String(Tooltip)}{String(addDays)}{String(format)}{String(ymd)}</span>
     </>
   );
 }

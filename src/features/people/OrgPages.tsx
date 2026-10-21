@@ -3,7 +3,7 @@ import { Bell, Building, Network, Palette, Pencil, Plus, ScrollText, Trash2, Upl
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { Card, CardBody } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { Confirm, Modal } from '@/components/ui/dialog';
@@ -72,7 +72,6 @@ export function SettingsPage() {
   const { can, refresh } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const nav = useNavigate();
   const manage = can('settings.manage');
   const { data } = useQuery({ queryKey: ['enterprise'], queryFn: () => api.get('/enterprise') });
   const [f, setF] = useState<any>(null);
@@ -121,7 +120,6 @@ export function SettingsPage() {
         </CardBody></Card></TabsContent>
       </Tabs>
       <p className="mt-6 text-sm text-muted">Need to turn features on or off? Ask your platform administrator. <Link className="text-brand hover:underline" to="/roles">Review roles</Link></p>
-      <span hidden>{String(nav)}</span>
     </>
   );
 }

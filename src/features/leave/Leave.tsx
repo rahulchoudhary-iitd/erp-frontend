@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardBody } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -174,7 +174,6 @@ export function LeaveSetup() {
         </div>
       )}
       <TypeForm t={edit} onClose={() => setEdit(null)} /><Adjust open={adj} onClose={() => setAdj(false)} types={data ?? []} />
-      <span hidden>{String(CardBody)}</span>
     </>
   );
 }

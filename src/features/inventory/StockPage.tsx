@@ -3,7 +3,6 @@ import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes, Download, Search } f
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { DataTable } from '@/components/ui/data-table';
 import { Sheet } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -70,7 +69,6 @@ export default function StockPage() {
       </div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={(i: any) => setSel(i.id)} page={data && { page, limit: 40, total: data.total, onChange: setPage }} empty={{ icon: Boxes, title: 'No items found', description: 'Add items under Catalog & locations, or import them from a spreadsheet.' }} />
       <ItemSheet id={sel} onClose={() => setSel(null)} />
-      <span hidden>{String(Card)}</span>
     </>
   );
 }

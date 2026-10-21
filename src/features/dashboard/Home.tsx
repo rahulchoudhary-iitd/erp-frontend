@@ -1,13 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight, CalendarCheck, CheckCircle2, ClipboardCheck, FolderKanban, Package, PartyPopper, Receipt, Timer, Truck, Users } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Skeleton, Stat } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, hm12, money } from '@/lib/format';
+import { fmtDate, money } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import CheckInCard from '@/features/attendance/CheckInCard';
 
@@ -92,7 +91,6 @@ export function Home() {
           )}
         </div>
       </div>
-      <span hidden>{hm12('09:00') as ReactNode}</span>
     </div>
   );
 }

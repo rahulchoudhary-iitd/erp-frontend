@@ -1,0 +1,267 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, FileText, Plus, Trash2, Undo2 } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Badge, StatusBadge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Combobox } from '@/components/ui/combobox';
+import { DataTable } from '@/components/ui/data-table';
+import { Modal, Sheet } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Input, Textarea } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
+import { PageHeader, Skeleton } from '@/components/ui/misc';
+import { Select } from '@/components/ui/select';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { fmtDate, money, num } from '@/lib/format';
+import { idOf, useLocations } from '@/lib/queries';
+import { useToast } from '@/lib/toast';
+import { ItemPicker } from '@/features/inventory/shared';
+
+const useVendors = () => useQuery({ queryKey: ['vendors'], queryFn: () => api.get<any[]>('/procurement/vendors', { includeInactive: true }) });
+
+// ----------------------------------------------------------------------------- purchase request sheet (quotes & allocation)
+function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data: pr } = useQuery({ queryKey: ['pr', id], queryFn: () => api.get(`/procurement/requests/${id}`), enabled: !!id });
+  const vendors = useVendors();
+  const [quoting, setQuoting] = useState<any | null>(null);
+  const [q, setQ] = useState<any>({ vendorId: '', unitPrice: '', quantityOffered: '', leadTimeDays: '', validUntil: '', notes: '' });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['pr'] }); qc.invalidateQueries({ queryKey: ['prs'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); };
+  const fail = (e: any) => toast.error(e);
+  const addQuote = useMutation({ mutationFn: () => api.post(`/procurement/requests/${id}/lines/${quoting.id}/quotes`, { vendorId: q.vendorId, unitPrice: +q.unitPrice, quantityOffered: +q.quantityOffered, leadTimeDays: q.leadTimeDays === '' ? undefined : +q.leadTimeDays, validUntil: q.validUntil || undefined, notes: q.notes || undefined }), onSuccess: () => { toast.success('Quote added'); setQuoting(null); refresh(); }, onError: fail });
+  const allocate = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.post(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}/allocate`, { qty: Math.min(a.quote.quantityOffered, a.line.quantity - a.line.allocatedQty) }), onSuccess: refresh, onError: fail });
+  const unallocate = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.del(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}/allocation`), onSuccess: refresh, onError: fail });
+  const cancelQuote = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.del(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}`), onSuccess: refresh, onError: fail });
+  const cancelLine = useMutation({ mutationFn: (lineId: string) => api.del(`/procurement/requests/${id}/lines/${lineId}`), onSuccess: refresh, onError: fail });
+  return (
+    <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-3xl" title={pr ? `Purchase request #${pr.number}` : 'Purchase request'} description={pr ? `${pr.createdByName ?? ''} · ${pr.initiation.replace('_', ' ')}` : undefined}>
+      {!pr ? <div className="p-5"><Skeleton className="h-48" /></div> : (
+        <div className="space-y-5 p-5">
+          {pr.lines.map((l: any) => {
+            const cheapest = Math.min(...l.quotes.filter((x: any) => !x.cancelled).map((x: any) => x.unitPrice));
+            return (
+              <Card key={l.id} className="overflow-hidden">
+                <div className="flex items-center gap-3 border-b bg-surface-2 px-4 py-3">
+                  <div className="min-w-0 flex-1"><p className="font-medium">{l.itemName}</p><p className="text-xs text-muted">{num(l.quantity)} {l.unit} · allocated {num(l.allocatedQty)} · received {num(l.receivedQty)}{l.originNumber ? ` · from request #${l.originNumber}` : ''}{l.deliverToName ? ` · to ${l.deliverToName}` : ''}</p></div>
+                  <StatusBadge status={l.status} />
+                  {can('procurement.quote') && l.status !== 'cancelled' && <Button size="sm" variant="outline" onClick={() => { setQuoting(l); setQ({ vendorId: '', unitPrice: '', quantityOffered: String(l.quantity), leadTimeDays: '', validUntil: '', notes: '' }); }}><Plus />Quote</Button>}
+                  {can('procurement.request', 'procurement.allocate') && l.status === 'open' && !l.allocatedQty && <Button size="icon-sm" variant="ghost" className="text-bad" onClick={() => cancelLine.mutate(l.id)}><Trash2 /></Button>}
+                </div>
+                {!l.quotes.length ? <p className="p-4 text-sm text-muted">No quotes yet.</p> : (
+                  <ul className="divide-y">{l.quotes.map((x: any) => {
+                    const a = x.allocation;
+                    return (
+                      <li key={x.id} className={`flex flex-wrap items-center gap-3 px-4 py-3 text-sm ${x.cancelled ? 'opacity-50' : ''}`}>
+                        <div className="min-w-0 flex-1"><p className="font-medium">{x.vendorName} {!x.cancelled && x.unitPrice === cheapest && l.quotes.length > 1 && <Badge tone="ok">Lowest</Badge>}</p><p className="text-xs text-muted">Offers {num(x.quantityOffered)} {l.unit}{x.leadTimeDays != null ? ` · ${x.leadTimeDays}d lead` : ''}{x.validUntil ? ` · valid to ${fmtDate(x.validUntil)}` : ''}{x.notes ? ` · ${x.notes}` : ''}</p></div>
+                        <p className="tabular font-semibold">{money(x.unitPrice)}<span className="text-xs font-normal text-muted"> /{l.unit}</span></p>
+                        {x.cancelled ? <Badge>Withdrawn</Badge> : a?.status === 'locked' ? <Badge tone="info">On PO · {num(a.qty)}</Badge> : a?.status === 'approved' ? <>
+                          <Badge tone="ok">Allocated {num(a.qty)}</Badge>{can('procurement.allocate') && <Button size="sm" variant="ghost" onClick={() => unallocate.mutate({ line: l, quote: x })}><Undo2 />Undo</Button>}</>
+                          : <>{can('procurement.allocate') && l.allocatedQty < l.quantity && <Button size="sm" onClick={() => allocate.mutate({ line: l, quote: x })}><Check />Allocate</Button>}{can('procurement.quote') && <Button size="icon-sm" variant="ghost" className="text-bad" onClick={() => cancelQuote.mutate({ line: l, quote: x })}><Trash2 /></Button>}</>}
+                      </li>
+                    );
+                  })}</ul>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
+      <Modal open={!!quoting} onOpenChange={(o) => !o && setQuoting(null)} title="Add vendor quote" description={quoting?.itemName} footer={<><Button variant="ghost" onClick={() => setQuoting(null)}>Cancel</Button><Button loading={addQuote.isPending} disabled={!q.vendorId || !(+q.unitPrice >= 0 && q.unitPrice !== '') || !(+q.quantityOffered > 0)} onClick={() => addQuote.mutate()}>Add quote</Button></>}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Vendor" required className="sm:col-span-2"><Combobox value={q.vendorId} onChange={(v) => setQ({ ...q, vendorId: v })} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
+          <Field label="Unit price" required><Input type="number" min="0" step="any" value={q.unitPrice} onChange={(e) => setQ({ ...q, unitPrice: e.target.value })} /></Field>
+          <Field label="Quantity offered" required><Input type="number" min="0" step="any" value={q.quantityOffered} onChange={(e) => setQ({ ...q, quantityOffered: e.target.value })} /></Field>
+          <Field label="Lead time (days)"><Input type="number" min="0" value={q.leadTimeDays} onChange={(e) => setQ({ ...q, leadTimeDays: e.target.value })} /></Field>
+          <Field label="Valid until"><Input type="date" value={q.validUntil} onChange={(e) => setQ({ ...q, validUntil: e.target.value })} /></Field>
+          <Field label="Notes" className="sm:col-span-2"><Textarea rows={2} value={q.notes} onChange={(e) => setQ({ ...q, notes: e.target.value })} /></Field>
+        </div>
+      </Modal>
+    </Sheet>
+  );
+}
+
+function NewPr({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const locs = useLocations();
+  const [lines, setLines] = useState<any[]>([{ itemId: '', label: '', qty: '' }]);
+  const [loc, setLoc] = useState('');
+  const [notes, setNotes] = useState('');
+  const m = useMutation({ mutationFn: () => api.post('/procurement/requests', { notes: notes || undefined, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty, deliverToLocationId: loc || undefined })) }), onSuccess: () => { toast.success('Purchase request created'); qc.invalidateQueries({ queryKey: ['prs'] }); setLines([{ itemId: '', label: '', qty: '' }]); onClose(); }, onError: (e) => toast.error(e) });
+  const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase request" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!lines.some((l) => l.itemId && +l.qty > 0)} onClick={() => m.mutate()}>Create</Button></>}>
+      <div className="space-y-4">
+        <Field label="Deliver to"><Select allowEmpty emptyLabel="Main store" value={loc} onChange={setLoc} options={locs.options} /></Field>
+        <div className="space-y-2"><div className="flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setLines([...lines, { itemId: '', label: '', qty: '' }])}><Plus />Add line</Button></div>
+          {lines.map((l, i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] gap-2"><ItemPicker value={l.itemId} selectedLabel={l.label} onChange={(id, it) => set(i, { itemId: id, label: it?.name })} /><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /><Button size="icon-sm" variant="ghost" className="text-bad" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 /></Button></div>)}</div>
+        <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
+function RequestsTab() {
+  const { can } = useAuth();
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [sel, setSel] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const { data, isLoading } = useQuery({ queryKey: ['prs', status, page], queryFn: () => api.get('/procurement/requests', { status: status || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  return (
+    <div className="space-y-3">
+      <div className="flex justify-between gap-3"><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['open', 'partially_approved', 'fully_approved', 'closed', 'cancelled'].map((s) => ({ value: s, label: s.replace('_', ' ') }))} /></div>{can('procurement.request') && <Button onClick={() => setCreating(true)}><Plus />New request</Button>}</div>
+      <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => setSel(r.id)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No purchase requests' }}
+        columns={[
+          { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-medium">#{getValue()}</span> },
+          { header: 'Items', accessorKey: 'lines', enableSorting: false, cell: ({ getValue }: any) => <span>{getValue().slice(0, 2).map((l: any) => l.itemName).join(', ')}{getValue().length > 2 ? ` +${getValue().length - 2}` : ''}</span> },
+          { header: 'By', accessorFn: (r: any) => r.createdByUser?.name ?? '' },
+          { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
+          { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
+        ] as any} />
+      <PrSheet id={sel} onClose={() => setSel(null)} />
+      <NewPr open={creating} onClose={() => setCreating(false)} />
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------------- orders
+function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const vendors = useVendors();
+  const locs = useLocations();
+  const [vendorId, setVendorId] = useState('');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [loc, setLoc] = useState('');
+  const [expected, setExpected] = useState('');
+  const [notes, setNotes] = useState('');
+  const { data: allocs } = useQuery({ queryKey: ['allocations', vendorId], queryFn: () => api.get<any[]>('/procurement/allocations', { vendorId }), enabled: open && !!vendorId });
+  const toggle = (k: string) => { const n = new Set(picked); n.has(k) ? n.delete(k) : n.add(k); setPicked(n); };
+  const chosen = (allocs ?? []).filter((a) => picked.has(a.quoteId));
+  const total = chosen.reduce((s, a) => s + a.qty * a.unitPrice, 0);
+  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), deliverToLocationId: loc || undefined, expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor." footer={<><span className="mr-auto text-sm text-muted">Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
+      <div className="space-y-4">
+        <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
+        {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
+          <ul className="divide-y rounded-xl border">{allocs.map((a) => (
+            <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.originNumber ? ` · request #${a.originNumber}` : ''}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
+          ))}</ul>))}
+        <div className="grid gap-4 sm:grid-cols-2"><Field label="Deliver to" hint="Defaults from the lines"><Select allowEmpty emptyLabel="Default" value={loc} onChange={setLoc} options={locs.options} /></Field><Field label="Expected date"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field></div>
+        <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
+function OrdersTab() {
+  const { can } = useAuth();
+  const nav = useNavigate();
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [creating, setCreating] = useState(false);
+  const { data, isLoading } = useQuery({ queryKey: ['pos', status, page], queryFn: () => api.get('/procurement/orders', { status: status || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  return (
+    <div className="space-y-3">
+      <div className="flex justify-between gap-3"><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending_approval', 'approved', 'partially_received', 'fully_received', 'cancelled'].map((s) => ({ value: s, label: s.replace('_', ' ') }))} /></div>{can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}</div>
+      <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/procurement/orders/${r.id}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No purchase orders' }}
+        columns={[
+          { header: 'PO', accessorKey: 'poNumber', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },
+          { header: 'Vendor', accessorKey: 'vendorName' },
+          { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
+          { header: 'Expected', accessorKey: 'expectedDate', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
+          { header: 'Total', accessorKey: 'totalAmount', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular font-medium">{money(getValue())}</span> },
+        ] as any} />
+      <NewPo open={creating} onClose={() => setCreating(false)} />
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------------- vendors
+export function VendorsPage() {
+  const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data, isLoading } = useVendors();
+  const [edit, setEdit] = useState<any | null>(null);
+  const [s, setS] = useState('');
+  const save = useMutation({ mutationFn: () => { const { id, ...body } = edit; const clean = Object.fromEntries(Object.entries(body).filter(([k, v]) => ['name', 'gstNumber', 'panNumber', 'address', 'contactName', 'contactPhone', 'contactEmail', 'bankAccountName', 'bankAccountNumber', 'bankIfsc', 'paymentTerms', 'active'].includes(k) && v !== '' && v !== null)); return id ? api.put(`/procurement/vendors/${id}`, clean) : api.post('/procurement/vendors', clean); }, onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: ['vendors'] }); setEdit(null); }, onError: (e) => toast.error(e) });
+  const f = (k: string, label: string, props: any = {}) => <Field label={label} className={props.span ? 'sm:col-span-2' : ''}><Input value={edit?.[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></Field>;
+  const rows = (data ?? []).filter((v) => v.name.toLowerCase().includes(s.toLowerCase()));
+  return (
+    <>
+      <PageHeader title="Vendors" description="Suppliers you quote, order from and pay." actions={can('procurement.vendors') && <Button onClick={() => setEdit({ name: '', active: true })}><Plus />New vendor</Button>} />
+      <div className="mb-3 max-w-xs"><Input placeholder="Search vendors…" value={s} onChange={(e) => setS(e.target.value)} /></div>
+      <DataTable loading={isLoading} data={rows} onRowClick={can('procurement.vendors') ? (v: any) => setEdit({ ...v }) : undefined} empty={{ title: 'No vendors' }}
+        columns={[
+          { header: 'Vendor', accessorKey: 'name', cell: ({ row: { original: v } }: any) => <div><p className="font-medium">{v.name}</p><p className="text-xs text-muted">{v.contactName}{v.contactPhone ? ` · ${v.contactPhone}` : ''}</p></div> },
+          { header: 'GST', accessorKey: 'gstNumber', cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
+          { header: 'Terms', accessorKey: 'paymentTerms', cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
+          { header: 'Status', accessorKey: 'active', cell: ({ getValue }: any) => <StatusBadge status={getValue() ? 'active' : 'disabled'} label={getValue() ? 'Active' : 'Inactive'} /> },
+        ] as any} />
+      <Modal open={!!edit} onOpenChange={(o) => !o && setEdit(null)} size="lg" title={edit?.id ? 'Edit vendor' : 'New vendor'} footer={<><Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button><Button loading={save.isPending} disabled={!edit?.name} onClick={() => save.mutate()}>Save</Button></>}>
+        {edit && <div className="grid gap-4 sm:grid-cols-2">
+          {f('name', 'Name', { span: true })}{f('contactName', 'Contact person')}{f('contactPhone', 'Phone')}{f('contactEmail', 'Email')}{f('paymentTerms', 'Payment terms')}{f('gstNumber', 'GST number')}{f('panNumber', 'PAN')}{f('address', 'Address', { span: true })}{f('bankAccountName', 'Bank account name')}{f('bankAccountNumber', 'Account number')}{f('bankIfsc', 'IFSC')}
+        </div>}
+      </Modal>
+    </>
+  );
+}
+
+// ----------------------------------------------------------------------------- PO detail (printable)
+export function PoDetail() {
+  const { id } = useParams();
+  const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data: po } = useQuery({ queryKey: ['po', id], queryFn: () => api.get(`/procurement/orders/${id}`) });
+  const [recv, setRecv] = useState<Record<string, string> | null>(null);
+  const [invoiceNo, setInvoiceNo] = useState('');
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['po'] }); qc.invalidateQueries({ queryKey: ['pos'] }); };
+  const approve = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/approve`), onSuccess: () => { toast.success('Approved'); refresh(); }, onError: (e) => toast.error(e) });
+  const cancel = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/cancel`, {}), onSuccess: refresh, onError: (e) => toast.error(e) });
+  const receive = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/receive`, { invoiceNo: invoiceNo || undefined, lines: Object.entries(recv!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }), onSuccess: () => { toast.success('Goods received into stock'); setRecv(null); refresh(); }, onError: (e) => toast.error(e) });
+  if (!po) return <Skeleton className="h-96" />;
+  const open = po.status === 'approved' || po.status === 'partially_received';
+  const v = po.vendorSnapshot ?? {}; const e = po.enterpriseSnapshot ?? {};
+  return (
+    <>
+      <div className="print:hidden"><PageHeader back={<Link to="/procurement" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Purchasing</Link>} title={<span className="flex items-center gap-3">{po.poNumber}<StatusBadge status={po.status} /></span>}
+        actions={<><Button variant="outline" onClick={() => window.print()}><FileText />Print</Button>
+          {po.status === 'pending_approval' && can('procurement.approve') && <Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button>}
+          {['pending_approval', 'approved'].includes(po.status) && can('procurement.approve', 'procurement.order') && <Button variant="outline" className="text-bad" onClick={() => cancel.mutate()}>Cancel PO</Button>}
+          {open && can('procurement.receive') && !recv && <Button onClick={() => setRecv(Object.fromEntries(po.lines.map((l: any) => [l.id, String(Math.max(0, l.qty - l.receivedQty))])))}>Receive goods</Button>}</>} /></div>
+      <Card className="mx-auto max-w-4xl p-8 print:border-0 print:shadow-none">
+        <div className="flex justify-between"><div><p className="text-xl font-semibold">{e.name}</p><p className="whitespace-pre-line text-sm text-muted">{e.address}</p></div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">PURCHASE ORDER</p><p className="text-sm text-muted">{po.poNumber} · {fmtDate(po.createdAt)}</p></div></div>
+        <div className="mt-6 grid gap-6 sm:grid-cols-2"><div><p className="text-xs font-semibold uppercase text-muted">Vendor</p><p className="font-medium">{v.name}</p><p className="whitespace-pre-line text-sm text-muted">{v.address}</p>{v.gstNumber && <p className="text-sm text-muted">GST {v.gstNumber}</p>}</div><div><p className="text-xs font-semibold uppercase text-muted">Deliver to</p><p className="font-medium">{po.deliverToName}</p>{po.expectedDate && <p className="text-sm text-muted">Expected {fmtDate(po.expectedDate)}</p>}</div></div>
+        <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Item</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th><th className="py-2 text-right">Amount</th>{recv && <th className="py-2 text-right print:hidden">Receive now</th>}<th className="py-2 text-right print:hidden">Received</th></tr></thead>
+          <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden"><Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /></td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.receivedQty)}</td></tr>)}</tbody>
+          <tfoot><tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr></tfoot></table>
+        {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
+        {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
+      </Card>
+    </>
+  );
+}
+
+export default function ProcurementPage() {
+  const [sp, setSp] = useSearchParams();
+  const { can } = useAuth();
+  return (
+    <>
+      <PageHeader title="Purchasing" description="Purchase requests, vendor quotes and purchase orders." actions={can('procurement.vendors', 'procurement.view') && <Button variant="outline" asChild><Link to="/procurement/vendors">Vendors</Link></Button>} />
+      <Tabs value={sp.get('tab') ?? 'requests'} onValueChange={(t) => setSp({ tab: t })}>
+        <TabsList><TabsTrigger value="requests">Requests & quotes</TabsTrigger><TabsTrigger value="orders">Purchase orders</TabsTrigger></TabsList>
+        <TabsContent value="requests"><RequestsTab /></TabsContent><TabsContent value="orders"><OrdersTab /></TabsContent>
+      </Tabs>
+    </>
+  );
+}

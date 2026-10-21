@@ -25,6 +25,9 @@ const StockPage = lazy(() => import('@/features/inventory/StockPage'));
 const RequestsPage = lazy(() => import('@/features/inventory/RequestsPage'));
 const RequestDetail = lazy(() => import('@/features/inventory/RequestDetail'));
 const CatalogPage = lazy(() => import('@/features/inventory/CatalogPage'));
+const ProcurementPage = lazy(() => import('@/features/procurement/Procurement'));
+const VendorsPage = lazy(() => import('@/features/procurement/Procurement').then((m) => ({ default: m.VendorsPage })));
+const PoDetail = lazy(() => import('@/features/procurement/Procurement').then((m) => ({ default: m.PoDetail })));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -64,6 +67,9 @@ export const router = createBrowserRouter([
           { path: 'inventory/requests', element: el(RequestsPage, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive'] }) },
           { path: 'inventory/requests/:id', element: el(RequestDetail, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive'] }) },
           { path: 'inventory/catalog', element: el(CatalogPage, { module: 'inventory', perms: ['inventory.catalog'] }) },
+          { path: 'procurement', element: el(ProcurementPage, { module: 'procurement', perms: ['procurement.view'] }) },
+          { path: 'procurement/vendors', element: el(VendorsPage, { module: 'procurement', perms: ['procurement.view', 'procurement.vendors'] }) },
+          { path: 'procurement/orders/:id', element: el(PoDetail, { module: 'procurement', perms: ['procurement.view'] }) },
           { path: 'platform/enterprises', element: el(EnterprisesPage, { superOnly: true }) },
           { path: 'platform/enterprises/:id', element: el(EnterpriseDetailPage, { superOnly: true }) },
           { path: 'platform/modules', element: el(ModuleCatalogPage, { superOnly: true }) },

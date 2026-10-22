@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderPlus, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, FolderPlus, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -130,6 +130,24 @@ function BomsTab() {
 
 // ----------------------------------------------------------------------------- import
 const ALIASES = { group: ['group', 'item group'], category: ['category'], name: ['name', 'item', 'item name'], unit: ['unit', 'uom'], sku: ['sku', 'code'], reorderLevel: ['reorder level', 'reorder', 'min stock'], openingQty: ['qty', 'quantity', 'opening qty', 'opening quantity'], unitCost: ['unit cost', 'cost', 'rate', 'price'], location: ['location', 'store'] };
+const DEMO = [
+  ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', 'Qty', 'Unit cost', 'Location'],
+  ['Wood', 'Plywood', 'Plywood 18mm BWP', 'sheet', 'PLY-18', '20', '120', '2150', 'Main store'],
+  ['Wood', 'Plywood', 'Plywood 12mm BWP', 'sheet', 'PLY-12', '20', '80', '1650', 'Main store'],
+  ['Wood', 'Laminates', 'Laminate 1mm Walnut', 'sheet', 'LAM-WAL', '30', '200', '980', 'Main store'],
+  ['Hardware', 'Hinges', 'Soft-close hinge', 'pcs', 'HNG-SC', '100', '500', '85', 'Main store'],
+  ['Hardware', 'Screws', 'Screw 1.5 inch', 'box', 'SCR-15', '10', '40', '120', 'Main store'],
+  ['Finishing', 'Adhesives', 'Wood adhesive 5L', 'can', '', '5', '', '', ''],
+];
+const downloadDemo = () => {
+  const csv = '\ufeff' + DEMO.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'furniture-catalog-demo.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
 function ImportTab() {
   const toast = useToast();
   const qc = useQueryClient();
@@ -148,7 +166,7 @@ function ImportTab() {
       <p className="font-semibold">Import items from a spreadsheet</p>
       <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups, categories and locations are created as needed.</p>
       <input ref={ref} hidden type="file" accept=".csv,.xlsx" onChange={(e) => pick(e.target.files?.[0])} />
-      <div className="mt-4 flex items-center gap-3"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button>{!!rows.length && <><span className="text-sm text-muted">{rows.length} rows ready</span><Button loading={m.isPending} onClick={() => m.mutate()}>Import</Button></>}</div>
+      <div className="mt-4 flex items-center gap-3"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>{!!rows.length && <><span className="text-sm text-muted">{rows.length} rows ready</span><Button loading={m.isPending} onClick={() => m.mutate()}>Import</Button></>}</div>
     </Card>
   );
 }

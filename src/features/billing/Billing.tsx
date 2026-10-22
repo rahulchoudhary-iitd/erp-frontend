@@ -14,7 +14,8 @@ import { PageHeader, Skeleton, Stat } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, money, num, titleCase, todayYmd } from '@/lib/format';
+import { Fact, Timeline } from '@/components/Timeline';
+import { fmtDate, fmtDateTime, money, num, titleCase, todayYmd } from '@/lib/format';
 import { idOf, useProjects } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 
@@ -146,6 +147,26 @@ export function InvoiceView() {
         {i.notes && <p className="mt-6 whitespace-pre-line text-sm text-muted">{i.notes}</p>}
         {!!i.payments.length && <div className="mt-6 border-t pt-4 print:hidden"><p className="mb-2 text-sm font-semibold">Payments</p><ul className="divide-y text-sm">{i.payments.map((x: any, k: number) => <li key={k} className="flex justify-between py-2"><span>{fmtDate(x.paidOn)} · {titleCase(x.method)}{x.reference ? ` · ${x.reference}` : ''}</span><span className="tabular font-medium">{money(x.amount)}</span></li>)}</ul></div>}
       </Card>
+      <div className="mx-auto mt-5 max-w-4xl space-y-5 print:hidden">
+        <Card className="p-5">
+          <p className="mb-4 text-sm font-semibold">Invoice details</p>
+          <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+            <Fact label="Drafted by"><span>{i.createdByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(i.createdAt)}</span></span></Fact>
+            <Fact label="Issued by">{i.issuedAt ? <span>{i.issuedByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(i.issuedAt)}</span></span> : <span className="font-normal text-muted">Not issued</span>}</Fact>
+            {i.status === 'cancelled' && <Fact label="Cancelled by"><span>{i.cancelledByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(i.cancelledAt)}</span></span></Fact>}
+            <Fact label="Project">{i.projectName}</Fact>
+            <Fact label="Issue date">{i.issueDate ? fmtDate(i.issueDate) : '—'}</Fact>
+            <Fact label="Due date"><span className={i.dueDate && ['issued', 'partially_paid'].includes(i.status) && i.dueDate < todayYmd() ? 'text-bad' : ''}>{i.dueDate ? fmtDate(i.dueDate) : '—'}</span></Fact>
+            <Fact label="Paid">{money(i.paidAmount)} of {money(i.totalAmount)}</Fact>
+            <Fact label="Balance due">{money(bal)}</Fact>
+          </div>
+        </Card>
+        {!!i.payments.length && (
+          <Card className="overflow-hidden"><table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Paid on</th><th className="px-4 py-2.5">Method</th><th className="px-4 py-2.5">Reference</th><th className="px-4 py-2.5">Recorded by</th><th className="px-4 py-2.5 text-right">Amount</th></tr></thead>
+            <tbody className="divide-y">{i.payments.map((x: any, k: number) => <tr key={k}><td className="px-4 py-2.5">{fmtDate(x.paidOn)}</td><td className="px-4 py-2.5">{titleCase(x.method)}</td><td className="px-4 py-2.5 text-muted">{x.reference ?? '—'}{x.notes ? ` · ${x.notes}` : ''}</td><td className="px-4 py-2.5 text-muted">{x.recordedByName ?? '—'}<span className="block text-xs">{fmtDateTime(x.recordedAt)}</span></td><td className="px-4 py-2.5 text-right tabular font-medium">{money(x.amount)}</td></tr>)}</tbody></table></Card>
+        )}
+        <Card className="p-5"><p className="mb-4 text-sm font-semibold">History</p><Timeline items={i.history} /></Card>
+      </div>
       <Modal open={paying} onOpenChange={setPaying} size="sm" title="Record payment" description={`Balance ${money(bal)}`} footer={<><Button variant="ghost" onClick={() => setPaying(false)}>Cancel</Button><Button loading={pay.isPending} disabled={!(+p.amount > 0)} onClick={() => pay.mutate()}>Record</Button></>}>
         <div className="space-y-4"><Field label="Amount"><Input type="number" min="0" step="any" value={p.amount} onChange={(e) => setP({ ...p, amount: e.target.value })} /></Field>
           <Field label="Method"><Select value={p.method} onChange={(v) => setP({ ...p, method: v })} options={['cash', 'bank_transfer', 'upi', 'cheque', 'card', 'other'].map((m) => ({ value: m, label: titleCase(m) }))} /></Field>

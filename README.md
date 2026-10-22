@@ -1,6 +1,6 @@
-# ERP Frontend
+# Plinth – web app
 
-React 18 + Vite + TypeScript client for the ERP backend ([erp-backend](https://github.com/rahulchoudhary-iitd/erp-backend)).
+React 18 + Vite + TypeScript client for the Plinth backend ([erp-backend](https://github.com/rahulchoudhary-iitd/erp-backend)).
 
 Nothing about the product shape is hard-coded here. After sign-in the client loads `/me/bootstrap`, which tells it
 which **modules** the enterprise has enabled, which **permissions** the user holds and the **navigation** to show.

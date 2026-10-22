@@ -18,7 +18,7 @@ import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/mi
 
 function Brand({ collapsed }: { collapsed?: boolean }) {
   const { me } = useAuth();
-  const name = me?.enterprise?.name ?? 'ERP Platform';
+  const name = me?.enterprise?.name ?? 'Plinth';
   return (
     <Link to="/" className="flex h-14 items-center gap-3 px-4">
       {me?.enterprise?.branding.logoUrl ? <img src={logoSrc(me.enterprise.branding.logoUrl)} alt="" className="h-8 w-8 rounded-lg object-cover" /> : (

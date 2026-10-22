@@ -1,32 +1,30 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes, Download, Search, Truck } from 'lucide-react';
+import { AlertTriangle, Boxes, Download, Search, Truck } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
 import { Sheet } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
+import { TransactionsTable } from './Transactions';
 import { Skeleton, Stat } from '@/components/ui/misc';
 import { PageHeader } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
-import { fmtDateTime, money, num, titleCase } from '@/lib/format';
+import { money, num } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
 import { useToast } from '@/lib/toast';
 
 function ItemSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { data } = useQuery({ queryKey: ['item', id], queryFn: () => api.get(`/inventory/items/${id}`), enabled: !!id });
-  const ledger = useQuery({ queryKey: ['ledger', id], queryFn: () => api.get('/inventory/ledger', { itemId: id, limit: 40 }), enabled: !!id });
   return (
-    <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-xl" title={data?.item.name ?? 'Item'} description={data ? `${data.item.sku ? `SKU ${data.item.sku} · ` : ''}per ${data.item.unit}` : undefined}>
+    <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-3xl" title={data?.item.name ?? 'Item'} description={data ? `${data.item.sku ? `SKU ${data.item.sku} · ` : ''}per ${data.item.unit}` : undefined}>
       {!data ? <div className="p-5"><Skeleton className="h-40" /></div> : (
         <div className="space-y-6 p-5">
           <div className="grid grid-cols-3 gap-3"><Stat label="In store" value={`${num(data.locations[0]?.qty ?? 0)} ${data.item.unit}`} /><Stat label="Average cost" value={money(data.locations[0]?.avgCost ?? 0)} /><Stat label="Value" value={money(data.locations[0]?.value ?? 0, { compact: true })} /></div>
-          <div><p className="mb-2 text-sm font-semibold">Recent movements</p>
-            <ul className="divide-y rounded-xl border">{ledger.data?.items.map((e: any) => (
-              <li key={e.id} className="flex items-center gap-3 px-4 py-2.5 text-sm"><span className={cn('flex h-7 w-7 items-center justify-center rounded-lg', e.qtyDelta > 0 ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad')}>{e.qtyDelta > 0 ? <ArrowDownLeft className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}</span><div className="min-w-0 flex-1"><p className="font-medium">{titleCase(e.type)} <span className="font-normal text-muted">· {e.locationName}</span></p><p className="truncate text-xs text-muted">{fmtDateTime(e.createdAt)}{e.note ? ` · ${e.note}` : ''}</p></div><div className="text-right"><p className={cn('tabular font-medium', e.qtyDelta > 0 ? 'text-ok' : 'text-bad')}>{e.qtyDelta > 0 ? '+' : ''}{num(e.qtyDelta)}</p><p className="text-xs text-muted tabular">@ {money(e.unitCost)}</p></div></li>
-            ))}{!ledger.data?.items.length && <li className="p-4 text-sm text-muted">No movements yet.</li>}</ul></div>
+          <div><p className="mb-2 text-sm font-semibold">Transactions</p><TransactionsTable itemId={id!} compact limit={15} /></div>
         </div>
       )}
     </Sheet>
@@ -53,6 +51,10 @@ export default function StockPage() {
   return (
     <>
       <PageHeader title="Stock" description="What the store holds, what is on its way to requesters and what it is worth." actions={can('reports.cost') && <Button variant="outline" onClick={async () => { try { await api.download('/reports/stock-valuation', { format: 'xlsx' }); } catch (e) { toast.error(e); } }}><Download />Valuation</Button>} />
+      <Tabs defaultValue="items">
+      <TabsList className="mb-4"><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="transactions">Transactions</TabsTrigger></TabsList>
+      <TabsContent value="transactions"><TransactionsTable /></TabsContent>
+      <TabsContent value="items">
       <div className="mb-5 grid gap-4 sm:grid-cols-4">
         <Stat label="Store value" value={summary.data ? money(summary.data.storeValue, { compact: true }) : '–'} icon={Boxes} />
         <Stat label="Dispatched, not received" value={summary.data ? money(summary.data.dispatchedNotReceivedValue, { compact: true }) : '–'} hint={summary.data ? `${summary.data.dispatchedNotReceivedCount} hand-offs open` : undefined} tone="info" icon={Truck} />
@@ -63,6 +65,8 @@ export default function StockPage() {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={low} onChange={(e) => { setLow(e.target.checked); setPage(1); }} />Low stock only</label>
       </div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={(i: any) => setSel(i.id)} page={data && { page, limit: 40, total: data.total, onChange: setPage }} empty={{ icon: Boxes, title: 'No items found', description: 'Add items under Catalog, or import them from a spreadsheet.' }} />
+      </TabsContent>
+      </Tabs>
       <ItemSheet id={sel} onClose={() => setSel(null)} />
     </>
   );

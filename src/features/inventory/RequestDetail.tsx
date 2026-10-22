@@ -11,7 +11,9 @@ import { Input, Textarea } from '@/components/ui/input';
 import { PageHeader, Skeleton } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDateTime, money, num } from '@/lib/format';
+import { Fact, Timeline } from '@/components/Timeline';
+import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
+import { TransactionsTable } from './Transactions';
 import { useToast } from '@/lib/toast';
 import { REQ_STATUS_LABEL } from './shared';
 
@@ -70,11 +72,19 @@ export default function RequestDetail() {
           {isMine && <Button variant="outline" loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel request</Button>}
           {can('inventory.approve') && <><Button variant="outline" className="text-bad" onClick={() => setRejecting(true)}><X />Reject</Button><Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button></>}
         </>} />
-      <div className="mb-5 grid gap-4 sm:grid-cols-3">
-        <Card className="p-4"><p className="text-xs text-muted">For</p><p className="mt-1 font-medium">{r.deliverableName ?? r.projectName}</p></Card>
-        <Card className="p-4"><p className="text-xs text-muted">Needed by</p><p className="mt-1 font-medium">{r.neededBy || '—'}</p></Card>
-        <Card className="p-4"><p className="text-xs text-muted">Decision</p><p className="mt-1 font-medium">{r.decidedByName ? `${r.status === 'rejected' ? 'Rejected' : 'Approved'} by ${r.decidedByName}` : 'Awaiting decision'}</p>{r.rejectionReason && <p className="text-xs text-bad">{r.rejectionReason}</p>}</Card>
-      </div>
+      <Card className="mb-5 p-5">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+          <Fact label="For">{r.deliverableId ? <Link className="text-brand hover:underline" to={`/projects/${r.projectId}?d=${r.deliverableId}`}>{r.deliverableName}</Link> : r.deliverableName ?? r.projectName}{r.deliverableName && r.projectName && <span className="block text-xs font-normal text-muted">{r.projectName}</span>}</Fact>
+          <Fact label="Requested by"><span>{r.requestedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.createdAt)}</span></span></Fact>
+          <Fact label="Needed by">{r.neededBy ? fmtDate(r.neededBy) : '—'}</Fact>
+          <Fact label={r.status === 'rejected' ? 'Rejected by' : r.status === 'cancelled' ? 'Cancelled by' : 'Approved by'}>{r.status === 'cancelled' ? (r.cancelledByName ? <span>{r.cancelledByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.cancelledAt)}</span></span> : '—') : r.decidedByName ? <span>{r.decidedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.decidedAt)}</span></span> : <span className="font-normal text-muted">Awaiting decision</span>}</Fact>
+          <Fact label="Items">{r.lines.length}</Fact>
+          <Fact label="Issued value">{money(r.movements.filter((m: any) => m.type === 'issue').reduce((a: number, m: any) => a + m.qty * m.unitCost, 0))}</Fact>
+          <Fact label="Fully received">{r.lines.filter((l: any) => l.status === 'fully_received').length} of {r.lines.filter((l: any) => l.status !== 'cancelled').length} lines</Fact>
+          <Fact label="Last activity">{r.history?.length ? fmtDateTime(r.history[r.history.length - 1].at) : fmtDateTime(r.updatedAt)}</Fact>
+        </div>
+        {r.rejectionReason && <p className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Rejected:</b> {r.rejectionReason}</p>}
+      </Card>
       {r.notes && <Card className="mb-5 p-4 text-sm">{r.notes}</Card>}
       <Card className="mb-5 overflow-hidden">
         <table className="w-full text-sm">
@@ -102,12 +112,14 @@ export default function RequestDetail() {
         <p className="mb-3 text-sm font-semibold">Movements</p>
         <ul className="divide-y">{r.movements.map((m: any) => (
           <li key={m.id} className="flex flex-wrap items-center gap-3 py-2.5 text-sm">
-            <div className="min-w-0 flex-1"><p className="font-medium">{num(m.qty)} × {r.lines.find((l: any) => l.itemId === m.itemId)?.itemName}</p><p className="text-xs text-muted">{m.fromName ?? 'Supplier'} → {m.toName ?? 'work'} · {m.sourceType?.replace('_', ' ')} · {money(m.qty * m.unitCost)}</p></div>
+            <div className="min-w-0 flex-1"><p className="font-medium">{num(m.qty)} × {r.lines.find((l: any) => l.itemId === m.itemId)?.itemName}</p><p className="text-xs text-muted">{m.fromName ?? 'Supplier'} → {m.toName ?? 'work'}{m.dispatchedByName ? ` · sent by ${m.dispatchedByName}` : ''}{m.dispatchedAt ? ` on ${fmtDateTime(m.dispatchedAt)}` : ''}{m.receivedAt ? ` · received ${fmtDateTime(m.receivedAt)}` : ''} · {m.sourceType?.replace('_', ' ')} · {money(m.qty * m.unitCost)}</p></div>
             {m.status === 'received' ? <Badge tone="ok"><PackageCheck className="h-3 w-3" />Received {m.receivedByName ? `by ${m.receivedByName}` : ''}</Badge>
               : isMine ? <Button size="sm" loading={receive.isPending} onClick={() => receive.mutate(m.id)}><PackageCheck />Confirm receipt</Button> : <Badge tone="info">In transit</Badge>}
           </li>
         ))}</ul>
       </Card>}
+      <Card className="mt-5 p-5"><p className="mb-4 text-sm font-semibold">History</p><Timeline items={r.history} /></Card>
+      {r.deliverableId && (can('inventory.view') || isMine) && <Card className="mt-5 p-5"><p className="mb-3 text-sm font-semibold">Stock transactions for this deliverable</p><TransactionsTable deliverableId={r.deliverableId} compact limit={10} /></Card>}
       <LineActionModal req={r} action={action} onClose={() => setAction(null)} />
       <Modal open={rejecting} onOpenChange={setRejecting} title="Reject request" footer={<><Button variant="ghost" onClick={() => setRejecting(false)}>Back</Button><Button variant="destructive" loading={reject.isPending} onClick={() => reject.mutate()}>Reject</Button></>}>
         <Field label="Reason"><Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>

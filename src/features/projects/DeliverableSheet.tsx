@@ -17,6 +17,7 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { ago, fmtDateTime, minutesLabel, money } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
+import { TransactionsTable } from '@/features/inventory/Transactions';
 import { lineLabel, lineTone, useLines } from '@/lib/lines';
 import { useToast } from '@/lib/toast';
 
@@ -70,7 +71,7 @@ function Discussion({ id, onRead }: { id: string; onRead: () => void }) {
 }
 
 export default function DeliverableSheet({ id, projectId, workflow, siblings, onClose }: { id: string | null; projectId: string; workflow: any; siblings: any[]; onClose: () => void }) {
-  const { can, hasModule } = useAuth();
+  const { me, can, hasModule } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const { options: people } = usePeople();
@@ -125,6 +126,7 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
             <div className="flex items-center gap-3 rounded-xl border p-4 text-sm"><Clock className="h-5 w-5 text-muted" /><span>Tracked time <b className="ml-1 tabular">{minutesLabel(d.trackedMinutes ?? 0)}</b></span></div>
             {hasModule('costing') && can('reports.cost') && <Button asChild variant="outline"><Link to={`/reports?deliverable=${id}`}>Open full cost report</Link></Button>}
             {hasModule('inventory') && can('inventory.request') && <Button asChild variant="outline"><Link to={`/inventory/requests?new=1&deliverable=${id}`}>Request material</Link></Button>}
+            {hasModule('inventory') && (can('inventory.view') || d.ownerId === me?.user.id) && <div><p className="mb-2 text-sm font-semibold">Material transactions</p><TransactionsTable deliverableId={id!} compact limit={15} /></div>}
             <p className="text-xs text-muted">Last updated {fmtDateTime(d.updatedAt)}</p>
           </TabsContent>}
         </Tabs>

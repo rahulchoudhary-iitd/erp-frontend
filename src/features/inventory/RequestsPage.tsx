@@ -14,9 +14,10 @@ import { Avatar, PageHeader } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
+import { fmtDateTime, money, num } from '@/lib/format';
 import { idOf, useProjects } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
+import { AdjustmentSheet, ReturnSheet } from './DocSheet';
 import { ItemPicker, REQ_STATUS_LABEL } from './shared';
 
 // ----------------------------------------------------------------------------- new request
@@ -75,7 +76,8 @@ function RequestsTab() {
     { header: 'For', accessorKey: 'deliverableName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.deliverableName ?? r.projectName}</p>{r.deliverableName && <p className="text-xs text-muted">{r.projectName}</p>}</div> },
     { header: 'Lines', accessorKey: 'lines', enableSorting: false, cell: ({ getValue }: any) => <span className="text-muted">{getValue().length} item{getValue().length === 1 ? '' : 's'}</span> },
     { header: 'Requested by', accessorKey: 'requestedByUser', enableSorting: false, cell: ({ getValue }: any) => getValue() ? <span className="flex items-center gap-2"><Avatar name={getValue().name} size={22} />{getValue().name}</span> : '—' },
-    { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue(), 'd MMM')}</span> },
+    { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDateTime(getValue())}</span> },
+    { header: 'Decided', accessorKey: 'decidedAt', cell: ({ row: { original: r } }: any) => r.decidedAt ? <div className="text-xs"><p className="font-medium">{r.decidedByName}</p><p className="text-muted">{fmtDateTime(r.decidedAt)}</p></div> : <span className="text-muted">—</span> },
     { header: 'Status', accessorKey: 'status', cell: ({ row: { original: r } }: any) => <StatusBadge status={r.status} /> },
   ];
   return (
@@ -109,6 +111,7 @@ function ReturnsTab() {
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState<any | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ['returns', page], queryFn: () => api.get('/inventory/returns', { page, limit: 25 }), placeholderData: (p) => p });
   const act = useMutation({ mutationFn: ({ id, a, reason }: any) => api.post(`/inventory/returns/${id}/${a}`, a === 'reject' ? { reason } : {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
   const cols = [
@@ -119,7 +122,7 @@ function ReturnsTab() {
     { header: 'By', accessorKey: 'requestedByUser', enableSorting: false, cell: ({ getValue }: any) => getValue()?.name ?? '—' },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
     { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => (
-      <div className="flex justify-end gap-1.5">
+      <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
         {r.status === 'pending' && can('inventory.approve_return') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}
         {r.status === 'approved' && r.requestedBy === me?.user.id && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'dispatch' })}>Mark dispatched</Button>}
         {r.status === 'dispatched' && can('inventory.receive_return') && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive' })}>Receive</Button>}
@@ -127,7 +130,7 @@ function ReturnsTab() {
       </div>) },
   ];
   return (<><div className="mb-4 flex justify-end">{can('inventory.request') && <Button onClick={() => setOpen(true)}><Undo2 />New return</Button>}</div>
-    <DataTable columns={cols as any} data={data?.items} loading={isLoading} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: Undo2, title: 'No returns' }} /><NewReturn open={open} onClose={() => setOpen(false)} /></>);
+    <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={setSel} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: Undo2, title: 'No returns' }} /><ReturnSheet r={sel && (data?.items.find((x: any) => x.id === sel.id) ?? sel)} onClose={() => setSel(null)} /><NewReturn open={open} onClose={() => setOpen(false)} /></>);
 }
 
 function NewReturn({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -158,6 +161,7 @@ function AdjustmentsTab() {
   const { options: projects } = useProjects();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState<any | null>(null);
   const [f, setF] = useState<any>({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '' });
   const dels = useQuery({ queryKey: ['deliverables', f.projectId], queryFn: () => api.get(`/projects/${f.projectId}/deliverables`), enabled: open && f.kind === 'wastage' && !!f.projectId });
   const { data, isLoading } = useQuery({ queryKey: ['adjustments', page], queryFn: () => api.get('/inventory/adjustments', { page, limit: 25 }), placeholderData: (p) => p });
@@ -170,12 +174,12 @@ function AdjustmentsTab() {
     { header: 'Qty', accessorKey: 'qty', cell: ({ getValue }: any) => <span className="tabular">{num(getValue())}</span> },
     { header: 'Value', accessorKey: 'valueImpact', cell: ({ getValue }: any) => getValue() ? <span className={`tabular ${getValue() < 0 ? 'text-bad' : 'text-ok'}`}>{money(getValue())}</span> : '—' },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
-    { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => r.status === 'pending' && <div className="flex justify-end gap-1.5">{can('inventory.adjust_approve') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}<Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button></div> },
+    { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => r.status === 'pending' && <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>{can('inventory.adjust_approve') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}<Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button></div> },
   ];
   return (
     <>
       <div className="mb-4 flex items-center justify-between"><p className="text-sm text-muted">Damage, loss, count corrections and wastage. Nothing moves until it is approved.</p>{can('inventory.adjust') && <Button onClick={() => { setF({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '' }); setOpen(true); }}><Repeat2 />New adjustment</Button>}</div>
-      <DataTable columns={cols as any} data={data?.items} loading={isLoading} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: PackageX, title: 'No adjustments' }} />
+      <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={setSel} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: PackageX, title: 'No adjustments' }} /><AdjustmentSheet a={sel && (data?.items.find((x: any) => x.id === sel.id) ?? sel)} onClose={() => setSel(null)} />
       <Modal open={open} onOpenChange={setOpen} title="Stock adjustment" footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button loading={create.isPending} disabled={!f.itemId || !+f.qty || !f.reason.trim() || (f.kind === 'wastage' && !f.deliverableId && false)} onClick={() => create.mutate()}>Submit</Button></>}>
         <div className="space-y-4">
           <Field label="Type"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[{ value: 'decrease', label: 'Decrease (damage / loss / count)' }, { value: 'increase', label: 'Increase (count correction)' }, { value: 'wastage', label: 'Wastage' }]} /></Field>

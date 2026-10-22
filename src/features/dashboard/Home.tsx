@@ -8,6 +8,8 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDate, money } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { Badge } from '@/components/ui/badge';
+import { lineLabel, lineTone } from '@/lib/lines';
 import CheckInCard from '@/features/attendance/CheckInCard';
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -20,6 +22,39 @@ function AttentionRow({ to, icon: I, label, n, tone = 'warn' }: { to: string; ic
       <span className="tabular rounded-full bg-surface-2 px-2.5 py-0.5 text-sm font-semibold">{n}</span>
       <ArrowRight className="h-4 w-4 text-subtle" />
     </Link>
+  );
+}
+
+/** One business line at a glance: deliverable health, plus the queues that belong to that line only. */
+function LineCard({ l }: { l: any }) {
+  const pct = l.total ? Math.round((l.done / l.total) * 100) : 0;
+  const to = (when: string, mine?: boolean) => `/deliverables?kind=${l.key}&when=${when}${mine ? '&mine=1' : ''}`;
+  const cell = (label: string, n: number, when: string, bad?: boolean) => (
+    <Link to={to(when)} className="rounded-lg bg-surface-2 px-3 py-2 transition-colors hover:bg-surface-2/60">
+      <span className={cn('tabular block text-lg font-semibold', bad && n > 0 && 'text-bad')}>{n}</span><span className="text-xs text-muted">{label}</span>
+    </Link>
+  );
+  const extra = [
+    l.pendingApproval > 0 && { to: '/inventory/requests?tab=requests&status=pending', label: 'Material requests to approve', n: l.pendingApproval },
+    l.toFulfil > 0 && { to: '/inventory/requests?tab=requests&actionable=true', label: 'Requests to fulfil', n: l.toFulfil },
+    l.lowStock > 0 && { to: '/inventory', label: 'Items running low', n: l.lowStock },
+    l.requestsToDecide > 0 && { to: '/execution/requests', label: 'Site requests to decide', n: l.requestsToDecide },
+  ].filter(Boolean) as any[];
+  return (
+    <Card>
+      <CardHeader title={<span className="flex items-center gap-2">{lineLabel(l.key)} <Badge tone={lineTone(l.key) as any}>{l.total} deliverables</Badge></span>} actions={<Link className="text-sm font-medium text-brand hover:underline" to={to('open')}>Open</Link>} />
+      <CardBody className="space-y-4">
+        <div>
+          <div className="mb-1 flex justify-between text-xs text-muted"><span>{l.done} of {l.total} done</span><span>{pct}%</span></div>
+          <div className="h-2 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} /></div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {cell('In progress', l.active, 'open')}{cell('To do', l.todo, 'open')}{cell('Blocked', l.blocked, 'blocked', true)}{cell('Overdue', l.overdue, 'overdue', true)}
+        </div>
+        {l.mine > 0 && <Link to={`${to('open')}&mine=1`} className="block text-sm text-muted">Assigned to you: <b className="text-fg">{l.mine}</b></Link>}
+        {extra.length > 0 && <div className="border-t pt-2">{extra.map((a) => <AttentionRow key={a.label} to={a.to} icon={Package} label={a.label} n={a.n} tone="info" />)}</div>}
+      </CardBody>
+    </Card>
   );
 }
 
@@ -53,6 +88,13 @@ export function Home() {
         {d.openPurchaseOrders !== undefined && d.openPurchaseOrders !== null && <Stat label="Open purchase orders" value={d.openPurchaseOrders} hint="Awaiting goods" icon={Truck} tone="info" />}
         {d.projects && <Stat label="Active projects" value={d.projects.active} icon={FolderKanban} tone="brand" />}
       </div>
+
+      {d.lines?.length > 0 && (
+        <div>
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">By business line</h2>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{d.lines.map((l: any) => <LineCard key={l.key} l={l} />)}</div>
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ListChecks, Lock } from 'lucide-react';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
@@ -21,11 +21,12 @@ const WHEN = [{ value: 'open', label: 'Open (not done)' }, { value: 'blocked', l
 /** Every deliverable across projects, grouped by business line. */
 export default function AllDeliverablesPage() {
   const nav = useNavigate();
-  const [line, setLine] = useState('');
-  const [when, setWhen] = useState('open');
+  const [sp] = useSearchParams();
+  const [line, setLine] = useState(sp.get('kind') ?? '');
+  const [when, setWhen] = useState(sp.get('when') ?? 'open');
   const [q, setQ] = useState('');
   const [project, setProject] = useState('');
-  const [mine, setMine] = useState(false);
+  const [mine, setMine] = useState(sp.get('mine') === '1');
   const [page, setPage] = useState(1);
   const dq = useDebounced(q);
   const { options: projects } = useProjects();

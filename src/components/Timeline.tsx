@@ -1,7 +1,29 @@
 import { Check, CircleDot, Clock, PackageCheck, Plus, Truck, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/misc';
 import { cn } from '@/lib/cn';
-import { fmtDateTime } from '@/lib/format';
+import { fmtDateTime, money, num } from '@/lib/format';
+
+/** The few structured extras worth showing under an entry: invoice / PO / vendor / value, and per-line quantities. */
+function Extras({ data }: { data?: Record<string, any> }) {
+  if (!data) return null;
+  const chips: string[] = [];
+  if (data.invoiceNo) chips.push(`Invoice ${data.invoiceNo}`);
+  if (data.po) chips.push(String(data.po));
+  if (data.vendor && !data.po) chips.push(String(data.vendor));
+  if (typeof data.value === 'number' && data.value) chips.push(`Value ${money(data.value)}`);
+  if (typeof data.total === 'number') chips.push(`Total ${money(data.total)}`);
+  if (typeof data.valueImpact === 'number' && data.valueImpact) chips.push(`Stock value ${money(data.valueImpact)}`);
+  if (typeof data.unitPrice === 'number') chips.push(`@ ${money(data.unitPrice)}`);
+  if (data.leadTimeDays != null) chips.push(`${data.leadTimeDays}d lead time`);
+  const lines: any[] = Array.isArray(data.lines) ? data.lines : [];
+  if (!chips.length && !lines.length) return null;
+  return (
+    <div className="mt-1.5 space-y-1">
+      {chips.length > 0 && <div className="flex flex-wrap gap-1.5">{chips.map((c) => <span key={c} className="rounded-md bg-surface-2 px-2 py-0.5 text-xs text-muted">{c}</span>)}</div>}
+      {lines.length > 0 && <ul className="text-xs text-muted">{lines.map((l, i) => <li key={i}>{l.item}: {l.approved !== undefined ? `${num(l.approved)} of ${num(l.requested)} ${l.unit ?? ''} approved` : `${num(l.qty)} ${l.unit ?? ''}`}</li>)}</ul>}
+    </div>
+  );
+}
 
 export interface HistoryItem { at: string; by?: string; byName?: string; action: string; label: string; note?: string; data?: Record<string, any> }
 
@@ -33,6 +55,7 @@ export function Timeline({ items, className }: { items?: HistoryItem[]; classNam
                 {h.byName && <span className="inline-flex items-center gap-1"><Avatar name={h.byName} size={16} />{h.byName}</span>}
                 <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" />{fmtDateTime(h.at)}</span>
               </p>
+              <Extras data={h.data} />
               {h.note && <p className="mt-1 rounded-lg bg-surface-2 px-2.5 py-1.5 text-sm">{h.note}</p>}
             </div>
           </li>

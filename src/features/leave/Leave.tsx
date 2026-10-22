@@ -8,7 +8,8 @@ import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { DatePicker } from '@/components/ui/date-picker';
-import { Modal } from '@/components/ui/dialog';
+import { Modal, Sheet } from '@/components/ui/dialog';
+import { Fact, Timeline } from '@/components/Timeline';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
@@ -17,7 +18,7 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
-import { fmtDate, toYmd } from '@/lib/format';
+import { fmtDate, fmtDateTime, toYmd } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { addDays } from 'date-fns';
@@ -44,6 +45,49 @@ function ApplyModal({ open, onClose, balances }: { open: boolean; onClose: () =>
   );
 }
 
+const who = (name?: string | null, at?: string | null) => (name || at ? <span>{name ?? '—'}{at && <span className="block text-xs font-normal text-muted">{fmtDateTime(at)}</span>}</span> : <span className="font-normal text-muted">—</span>);
+
+/** One leave request in full: who asked and when, who should decide, the balance it draws on, who else is away, and every step so far. */
+function LeaveSheet({ r, canDecide, note, setNote, deciding, onDecide, onClose }: { r: any | null; canDecide: boolean; note: string; setNote: (v: string) => void; deciding: boolean; onDecide: (approve: boolean) => void; onClose: () => void }) {
+  const id = r ? idOf(r) : null;
+  const { data: d } = useQuery({ queryKey: ['leave', 'request', id], queryFn: () => api.get<any>(`/leave/requests/${id}`), enabled: !!id });
+  const x = d ?? r;
+  const pending = x?.status === 'pending';
+  const days = x?.breakdown ? Object.entries(x.breakdown as Record<string, number>).sort(([a], [b]) => a.localeCompare(b)) : [];
+  return (
+    <Sheet open={!!r} onOpenChange={(o) => !o && onClose()} width="max-w-xl" title="Leave request" description={x && `${x.user?.name} · ${x.leaveTypeName}`}
+      footer={canDecide && pending ? <><Button variant="outline" className="text-bad" loading={deciding} onClick={() => onDecide(false)}><X />Reject</Button><Button loading={deciding} onClick={() => onDecide(true)}><Check />Approve</Button></> : undefined}>
+      {x && (
+        <div className="space-y-6 p-5">
+          <div className="flex flex-wrap items-center gap-2"><StatusBadge status={x.status} />{x.paid === false && <Badge tone="outline">Unpaid</Badge>}{x.halfDay && <Badge tone="outline">{x.halfDay} half</Badge>}</div>
+          <div className="grid grid-cols-2 gap-4">
+            <Fact label="Person"><span className="flex items-center gap-2"><Avatar name={x.user?.name} size={24} />{x.user?.name}{x.user?.designation && <span className="text-xs font-normal text-muted">{x.user.designation}</span>}</span></Fact>
+            <Fact label="Applied on">{fmtDateTime(x.createdAt)}</Fact>
+            <Fact label="Dates">{fmtDate(x.startDate)}{x.endDate !== x.startDate && ` → ${fmtDate(x.endDate)}`}</Fact>
+            <Fact label="Working days counted">{x.days}</Fact>
+            <Fact label="Reports to">{x.managerName ?? '—'}</Fact>
+            <Fact label="Approver assigned">{x.approverName ?? 'Anyone with approval rights'}</Fact>
+            <Fact label={x.status === 'rejected' ? 'Rejected by' : x.status === 'cancelled' ? 'Cancelled by' : 'Approved by'}>{x.status === 'cancelled' ? who(x.cancelledByName, x.cancelledAt) : x.status === 'pending' ? <span className="font-normal text-muted">Awaiting decision</span> : who(x.decidedByName, x.decidedAt)}</Fact>
+            {x.decisionNote && <Fact label="Decision note">{x.decisionNote}</Fact>}
+          </div>
+          <div><p className="text-xs text-muted">Reason</p><p className="mt-0.5 text-sm">{x.reason}</p></div>
+          {days.length > 0 && <div><p className="mb-2 text-xs text-muted">Day by day</p><div className="flex flex-wrap gap-1.5">{days.map(([date, v]) => <span key={date} className="rounded-md bg-surface-2 px-2 py-1 text-xs tabular">{fmtDate(date, 'EEE d MMM')}{v === 0.5 ? ' · ½' : ''}</span>)}</div></div>}
+          {x.balance && !x.balance.unlimited && (
+            <div className="rounded-xl border p-4"><p className="mb-2 text-sm font-semibold">{x.leaveTypeName} balance ({x.startDate.slice(0, 4)})</p>
+              <div className="grid grid-cols-4 gap-3 text-center">{[['Entitled', x.balance.allocated + x.balance.carriedForward + x.balance.adjustment], ['Used', x.balance.used], ['Pending', x.balance.pending], ['Available', x.balance.available]].map(([k, v]) => <div key={k as string}><p className="text-lg font-semibold tabular">{v}</p><p className="text-xs text-muted">{k}</p></div>)}</div></div>
+          )}
+          {x.clashes?.length > 0 && (
+            <div><p className="mb-2 text-sm font-semibold">Also away on these dates (same manager)</p>
+              <ul className="divide-y rounded-xl border">{x.clashes.map((c: any) => <li key={c.id} className="flex items-center gap-3 px-4 py-2 text-sm"><Avatar name={c.name} size={22} /><span className="flex-1 font-medium">{c.name}</span><span className="text-xs text-muted">{fmtDate(c.startDate, 'd MMM')}{c.endDate !== c.startDate && ` → ${fmtDate(c.endDate, 'd MMM')}`} · {c.type}</span><StatusBadge status={c.status} /></li>)}</ul></div>
+          )}
+          {canDecide && pending && <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Shown to the employee" /></Field>}
+          <div><p className="mb-3 text-sm font-semibold">History</p><Timeline items={x.history} /></div>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
 function Requests({ scope }: { scope: 'mine' | 'approvals' | 'team' | 'all' }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -60,17 +104,16 @@ function Requests({ scope }: { scope: 'mine' | 'approvals' | 'team' | 'all' }) {
     { header: 'Dates', accessorKey: 'startDate', cell: ({ row: { original: r } }: any) => <span className="whitespace-nowrap">{fmtDate(r.startDate, 'd MMM')}{r.endDate !== r.startDate && ` → ${fmtDate(r.endDate, 'd MMM')}`}{r.halfDay && <span className="text-muted"> ({r.halfDay} half)</span>}</span> },
     { header: 'Days', accessorKey: 'days', cell: ({ getValue }: any) => <span className="tabular font-medium">{getValue()}</span> },
     { header: 'Reason', accessorKey: 'reason', enableSorting: false, cell: ({ getValue }: any) => <span className="line-clamp-1 max-w-xs text-muted">{getValue()}</span> },
+    { header: 'Applied', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="whitespace-nowrap text-muted">{fmtDate(getValue(), 'd MMM, h:mm a')}</span> },
+    { header: 'Decided by', accessorKey: 'decidedByName', enableSorting: false, cell: ({ row: { original: r } }: any) => r.status === 'pending' ? <span className="text-muted">{r.approverName ? `Waiting for ${r.approverName}` : 'Waiting'}</span> : <span className="text-muted">{r.cancelledByName ?? r.decidedByName ?? '—'}</span> },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
     { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => scope === 'mine' ? (['pending', 'approved'].includes(r.status) && r.startDate > toYmd(new Date()) ? <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); cancel.mutate(idOf(r)); }}>Cancel</Button> : null) : r.status === 'pending' && <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); setSel(r); }}>Review</Button> },
   ];
   return (
     <>
       <div className="mb-4 w-44"><Select allowEmpty emptyLabel="Any status" placeholder="Any status" value={status} onChange={setStatus} options={['pending', 'approved', 'rejected', 'cancelled'].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))} /></div>
-      <DataTable columns={cols as any} data={data} loading={isLoading} empty={{ icon: Plane, title: 'No leave requests' }} />
-      <Modal open={!!sel} onOpenChange={(o) => !o && setSel(null)} title="Leave request" description={sel && `${sel.user.name} · ${sel.leaveTypeName}`}
-        footer={<><Button variant="outline" className="text-bad" loading={decide.isPending} onClick={() => decide.mutate(false)}><X />Reject</Button><Button loading={decide.isPending} onClick={() => decide.mutate(true)}><Check />Approve</Button></>}>
-        {sel && <div className="space-y-4 text-sm"><div className="grid grid-cols-2 gap-3"><div className="rounded-lg bg-surface-2 p-3"><p className="text-xs text-muted">Dates</p><p className="mt-0.5 font-medium">{fmtDate(sel.startDate)} → {fmtDate(sel.endDate)}</p></div><div className="rounded-lg bg-surface-2 p-3"><p className="text-xs text-muted">Working days</p><p className="mt-0.5 font-medium">{sel.days}</p></div></div><div><p className="text-xs text-muted">Reason</p><p className="mt-1">{sel.reason}</p></div><Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field></div>}
-      </Modal>
+      <DataTable columns={cols as any} data={data} loading={isLoading} onRowClick={setSel} empty={{ icon: Plane, title: 'No leave requests' }} />
+      <LeaveSheet r={sel} canDecide={scope === 'approvals'} note={note} setNote={setNote} deciding={decide.isPending} onDecide={(a) => decide.mutate(a)} onClose={() => { setSel(null); setNote(''); }} />
     </>
   );
 }

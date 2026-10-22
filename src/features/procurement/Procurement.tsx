@@ -15,7 +15,8 @@ import { PageHeader, Skeleton } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, money, num } from '@/lib/format';
+import { Fact, Timeline } from '@/components/Timeline';
+import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from '@/features/inventory/shared';
@@ -42,6 +43,18 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-3xl" title={pr ? `Purchase request #${pr.number}` : 'Purchase request'} description={pr ? `${pr.createdByName ?? ''} · ${pr.initiation.replace('_', ' ')}` : undefined}>
       {!pr ? <div className="p-5"><Skeleton className="h-48" /></div> : (
         <div className="space-y-5 p-5">
+          <Card className="p-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <Fact label="Raised by"><span>{pr.createdByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(pr.createdAt)}</span></span></Fact>
+              <Fact label="Source">{pr.initiation === 'material_request' ? `Material request${pr.lines[0]?.originNumber ? ` #${pr.lines[0].originNumber}` : ''}` : 'Standalone'}</Fact>
+              <Fact label="Status"><StatusBadge status={pr.status} /></Fact>
+              <Fact label="Items">{pr.lines.length}</Fact>
+              <Fact label="Estimated value">{money(pr.lines.reduce((a: number, l: any) => { const c = l.quotes.filter((x: any) => !x.cancelled); return a + (c.length ? Math.min(...c.map((x: any) => x.unitPrice)) * l.quantity : 0); }, 0))}</Fact>
+              <Fact label="Quotes received">{pr.lines.reduce((a: number, l: any) => a + l.quotes.filter((x: any) => !x.cancelled).length, 0)}</Fact>
+              <Fact label="Last activity">{pr.history?.length ? fmtDateTime(pr.history[pr.history.length - 1].at) : fmtDateTime(pr.updatedAt)}</Fact>
+            </div>
+            {pr.notes && <p className="mt-3 text-sm text-muted">{pr.notes}</p>}
+          </Card>
           {pr.lines.map((l: any) => {
             const cheapest = Math.min(...l.quotes.filter((x: any) => !x.cancelled).map((x: any) => x.unitPrice));
             return (
@@ -57,7 +70,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
                     const a = x.allocation;
                     return (
                       <li key={x.id} className={`flex flex-wrap items-center gap-3 px-4 py-3 text-sm ${x.cancelled ? 'opacity-50' : ''}`}>
-                        <div className="min-w-0 flex-1"><p className="font-medium">{x.vendorName} {!x.cancelled && x.unitPrice === cheapest && l.quotes.length > 1 && <Badge tone="ok">Lowest</Badge>}</p><p className="text-xs text-muted">Offers {num(x.quantityOffered)} {l.unit}{x.leadTimeDays != null ? ` · ${x.leadTimeDays}d lead` : ''}{x.validUntil ? ` · valid to ${fmtDate(x.validUntil)}` : ''}{x.notes ? ` · ${x.notes}` : ''}</p></div>
+                        <div className="min-w-0 flex-1"><p className="font-medium">{x.vendorName} {!x.cancelled && x.unitPrice === cheapest && l.quotes.length > 1 && <Badge tone="ok">Lowest</Badge>}</p><p className="text-xs text-muted">Offers {num(x.quantityOffered)} {l.unit}{x.leadTimeDays != null ? ` · ${x.leadTimeDays}d lead` : ''}{x.validUntil ? ` · valid to ${fmtDate(x.validUntil)}` : ''}{x.notes ? ` · ${x.notes}` : ''}</p><p className="text-xs text-muted">Quoted{x.quotedByName ? ` by ${x.quotedByName}` : ''} on {fmtDateTime(x.quotedAt)}{a && a.status !== 'unapproved' && <> · chosen{a.approvedByName ? ` by ${a.approvedByName}` : ''} on {fmtDateTime(a.approvedAt)}{a.poNumber && <> · <b>{a.poNumber}</b></>}</>}</p></div>
                         <p className="tabular font-semibold">{money(x.unitPrice)}<span className="text-xs font-normal text-muted"> /{l.unit}</span></p>
                         {x.cancelled ? <Badge>Withdrawn</Badge> : a?.status === 'locked' ? <Badge tone="info">On PO · {num(a.qty)}</Badge> : a?.status === 'approved' ? <>
                           <Badge tone="ok">Allocated {num(a.qty)}</Badge>{can('procurement.allocate') && <Button size="sm" variant="ghost" onClick={() => unallocate.mutate({ line: l, quote: x })}><Undo2 />Undo</Button>}</>
@@ -69,6 +82,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
               </Card>
             );
           })}
+          <Card className="p-5"><p className="mb-4 text-sm font-semibold">History</p><Timeline items={pr.history} /></Card>
         </div>
       )}
       <Modal open={!!quoting} onOpenChange={(o) => !o && setQuoting(null)} title="Add vendor quote" description={quoting?.itemName} footer={<><Button variant="ghost" onClick={() => setQuoting(null)}>Cancel</Button><Button loading={addQuote.isPending} disabled={!q.vendorId || !(+q.unitPrice >= 0 && q.unitPrice !== '') || !(+q.quantityOffered > 0)} onClick={() => addQuote.mutate()}>Add quote</Button></>}>
@@ -117,9 +131,10 @@ function RequestsTab() {
         columns={[
           { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-medium">#{getValue()}</span> },
           { header: 'Items', accessorKey: 'lines', enableSorting: false, cell: ({ getValue }: any) => <span>{getValue().slice(0, 2).map((l: any) => l.itemName).join(', ')}{getValue().length > 2 ? ` +${getValue().length - 2}` : ''}</span> },
-          { header: 'By', accessorFn: (r: any) => r.createdByUser?.name ?? '' },
+          { header: 'Raised by', accessorFn: (r: any) => r.createdByName ?? r.createdByUser?.name ?? '' },
+          { header: 'Source', accessorKey: 'initiation', cell: ({ row: { original: r } }: any) => <span className="text-muted">{r.initiation === 'material_request' ? `Request #${r.lines[0]?.originNumber ?? ''}` : 'Standalone'}</span> },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
-          { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
+          { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="whitespace-nowrap text-muted">{fmtDateTime(getValue())}</span> },
         ] as any} />
       <PrSheet id={sel} onClose={() => setSel(null)} />
       <NewPr open={creating} onClose={() => setCreating(false)} />
@@ -172,7 +187,10 @@ function OrdersTab() {
           { header: 'PO', accessorKey: 'poNumber', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },
           { header: 'Vendor', accessorKey: 'vendorName' },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
+          { header: 'Created by', accessorKey: 'createdByName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div className="text-sm"><p>{r.createdByName ?? '—'}</p><p className="text-xs text-muted">{fmtDateTime(r.createdAt)}</p></div> },
+          { header: 'Approved by', accessorKey: 'approvedByName', enableSorting: false, cell: ({ row: { original: r } }: any) => r.approvedByName ? <div className="text-sm"><p>{r.approvedByName}</p><p className="text-xs text-muted">{fmtDateTime(r.approvedAt)}</p></div> : <span className="text-muted">{r.status === 'cancelled' ? `Cancelled${r.cancelledByName ? ` by ${r.cancelledByName}` : ''}` : '—'}</span> },
           { header: 'Expected', accessorKey: 'expectedDate', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
+          { header: 'Received', id: 'rcv', enableSorting: false, cell: ({ row: { original: r } }: any) => { const q = r.lines.reduce((a: number, l: any) => a + l.qty, 0); const g = r.lines.reduce((a: number, l: any) => a + l.receivedQty, 0); return <span className="tabular text-muted">{q ? Math.round((g / q) * 100) : 0}%</span>; } },
           { header: 'Total', accessorKey: 'totalAmount', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular font-medium">{money(getValue())}</span> },
         ] as any} />
       <NewPo open={creating} onClose={() => setCreating(false)} />
@@ -243,6 +261,30 @@ export function PoDetail() {
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
       </Card>
+      <div className="mx-auto mt-5 max-w-4xl space-y-5 print:hidden">
+        <Card className="p-5">
+          <p className="mb-4 text-sm font-semibold">Order details</p>
+          <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+            <Fact label="Created by"><span>{po.createdByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(po.createdAt)}</span></span></Fact>
+            <Fact label={po.status === 'cancelled' ? 'Cancelled by' : 'Approved by'}>{po.status === 'cancelled' ? <span>{po.cancelledByName ?? '—'}<span className="block text-xs font-normal text-muted">{po.cancelledAt ? fmtDateTime(po.cancelledAt) : ''}</span></span> : po.approvedByName ? <span>{po.approvedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(po.approvedAt)}</span></span> : <span className="font-normal text-muted">Awaiting approval</span>}</Fact>
+            <Fact label="Deliver to">{po.deliverToName ?? 'Main store'}</Fact>
+            <Fact label="Expected by">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>
+            <Fact label="Order value">{money(po.totalAmount)}</Fact>
+            <Fact label="Received value">{money(po.lines.reduce((a: number, l: any) => a + l.receivedQty * l.unitPrice, 0))}</Fact>
+            <Fact label="Still to receive">{money(po.lines.reduce((a: number, l: any) => a + Math.max(0, l.qty - l.receivedQty) * l.unitPrice, 0))}</Fact>
+            <Fact label="Last activity">{po.history?.length ? fmtDateTime(po.history[po.history.length - 1].at) : fmtDateTime(po.updatedAt)}</Fact>
+          </div>
+          {po.cancelReason && <p className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Cancelled:</b> {po.cancelReason}</p>}
+        </Card>
+        <Card className="overflow-hidden">
+          <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">From</th><th className="px-4 py-2.5 text-right">Ordered</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5 text-right">Pending</th><th className="px-4 py-2.5">Status</th></tr></thead>
+            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5 text-muted">PR #{l.prNumber ?? '—'}</td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.receivedQty)}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td></tr>)}</tbody></table>
+        </Card>
+        {po.attachments?.length > 0 && <Card className="p-5"><p className="mb-2 text-sm font-semibold">Attachments</p><ul className="text-sm text-muted">{po.attachments.map((a: any) => <li key={a.key}>{a.name}</li>)}</ul></Card>}
+        <Card className="p-5"><p className="mb-4 text-sm font-semibold">History</p>
+          <Timeline items={po.history} />
+        </Card>
+      </div>
     </>
   );
 }

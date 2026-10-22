@@ -77,7 +77,7 @@ function LogModal({ open, onClose, workers }: { open: boolean; onClose: () => vo
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Worker" required className="sm:col-span-2"><Combobox value={f.workerId} onChange={(v) => setF({ ...f, workerId: v })} options={workers.filter((w) => w.status === 'active').map((w) => ({ value: w.id, label: w.name, hint: w.designation }))} placeholder="Choose worker" /></Field>
         <Field label="Project"><Combobox value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} placeholder="Choose project" /></Field>
-        <Field label="Deliverable" required><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).map((d: any) => ({ value: d.id, label: d.name }))} placeholder="Choose deliverable" /></Field>
+        <Field label="Deliverable" required><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} placeholder="Choose deliverable" /></Field>
         <Field label="Start" required><Input type="datetime-local" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></Field>
         <Field label="End"><Input type="datetime-local" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
         <Field label="Units completed" hint="For piece-rate work"><Input type="number" min="0" step="any" value={f.units} onChange={(e) => setF({ ...f, units: e.target.value })} /></Field>

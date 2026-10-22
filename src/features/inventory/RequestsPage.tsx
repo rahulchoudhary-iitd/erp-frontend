@@ -32,7 +32,7 @@ export function NewRequest({ open, onClose, preset }: { open: boolean; onClose: 
   const pre = useQuery({ queryKey: ['deliverable', preset?.deliverableId], queryFn: () => api.get(`/deliverables/${preset!.deliverableId}`), enabled: open && !!preset?.deliverableId });
   useEffect(() => { if (open) setF({ projectId: '', deliverableId: '', notes: '', neededBy: '', lines: [{ itemId: '', label: '', qty: '' }] }); }, [open]);
   useEffect(() => { if (pre.data) setF((x: any) => ({ ...x, projectId: pre.data.project.id, deliverableId: pre.data.id })); }, [pre.data]);
-  const mine = (dels.data?.deliverables ?? []).filter((d: any) => d.ownerId === me?.user.id);
+  const mine = (dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture' && d.ownerId === me?.user.id);
   const deliverable = mine.find((d: any) => d.id === f.deliverableId);
   const valid = f.lines.some((l: any) => l.itemId && +l.qty > 0) && !!f.deliverableId;
   const m = useMutation({
@@ -146,7 +146,7 @@ function NewReturn({ open, onClose }: { open: boolean; onClose: () => void }) {
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Return material to the store" description="Send unused material back. The deliverable's cost and the store's stock are only adjusted when the store receives it."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.itemId || !+f.qty || !f.deliverableId} onClick={() => m.mutate()}>Request return</Button></>}>
       <div className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} /></Field><Field label="Deliverable"><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>
+        <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} /></Field><Field label="Deliverable"><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>
         <div className="grid gap-4 sm:grid-cols-[1fr_8rem]"><Field label="Item"><ItemPicker value={f.itemId} selectedLabel={f.label} onChange={(id, it) => setF({ ...f, itemId: id, label: it?.name ?? '' })} /></Field><Field label="Quantity" hint={held.data ? `${held.data.qty} held` : undefined}><Input type="number" min="0" step="any" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field></div>
         <Field label="Reason"><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
@@ -184,7 +184,7 @@ function AdjustmentsTab() {
         <div className="space-y-4">
           <Field label="Type"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[{ value: 'decrease', label: 'Decrease (damage / loss / count)' }, { value: 'increase', label: 'Increase (count correction)' }, { value: 'wastage', label: 'Wastage' }]} /></Field>
           <Field label="Item"><ItemPicker value={f.itemId} selectedLabel={f.label} onChange={(id, it) => setF({ ...f, itemId: id, label: it?.name ?? '' })} /></Field>
-          {f.kind === 'wastage' && <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox clearable value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} placeholder="Optional" /></Field><Field label="Deliverable" hint="Wasted from material already issued to it"><Combobox clearable disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>}
+          {f.kind === 'wastage' && <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox clearable value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} placeholder="Optional" /></Field><Field label="Deliverable" hint="Wasted from material already issued to it"><Combobox clearable disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>}
           <div className="grid gap-4 sm:grid-cols-2"><Field label="Quantity"><Input type="number" min="0" step="any" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>{f.kind === 'increase' && <p className="self-end pb-2 text-xs text-muted">Added at the current average cost.</p>}</div>
           <Field label="Reason" required><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. Water damage in godown" /></Field>
         </div>

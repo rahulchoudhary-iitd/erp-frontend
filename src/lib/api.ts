@@ -105,6 +105,14 @@ export const api = {
 };
 
 /** URL usable in <img>/<a> - the token travels as a query parameter because those elements cannot set headers. */
+/** What to put in an <img src> for a stored logo: a file key is turned into a download link with the current sign-in; an external URL is used as is. */
+export function logoSrc(logo?: string | null): string | undefined {
+  if (!logo) return undefined;
+  if (logo.startsWith('data:') || /^https?:\/\//.test(logo)) return logo;
+  const legacy = /[?&]key=([^&]+)/.exec(logo)?.[1]; // older saves kept a whole download link
+  return fileUrl(legacy ? decodeURIComponent(legacy) : logo);
+}
+
 export function fileUrl(key: string) {
   const t = tokens.get();
   return `${BASE}/files${qs({ key, access_token: t?.accessToken })}`;

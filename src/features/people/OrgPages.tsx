@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { Avatar, EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
-import { api, fileUrl } from '@/lib/api';
+import { api, logoSrc } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { ago, fmtDateTime } from '@/lib/format';
@@ -105,8 +105,8 @@ export function SettingsPage() {
             <Input className="ml-2 w-28 font-mono" disabled={d} value={f.color} onChange={set('color')} /></div>
             <p className="mt-2 text-xs text-muted">Buttons, links and highlights across the app use this colour for everyone in your enterprise.</p></div>
           <div><p className="mb-2 text-sm font-medium">Logo</p><div className="flex items-center gap-4">
-            {f.logoUrl ? <img src={f.logoUrl.startsWith('http') || f.logoUrl.startsWith('data:') ? f.logoUrl : fileUrl(f.logoUrl)} alt="" className="h-14 w-14 rounded-xl border object-cover" /> : <div className="flex h-14 w-14 items-center justify-center rounded-xl border bg-surface-2 text-muted"><Building /></div>}
-            {!d && <label className="inline-flex"><input type="file" accept="image/*" hidden onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; try { const r = await api.upload(file, 'branding'); setF({ ...f, logoUrl: fileUrl(r.key) }); } catch (er) { toast.error(er); } }} /><span className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border bg-surface px-4 text-sm font-medium shadow-sm hover:bg-surface-2"><Upload className="h-4 w-4" />Upload</span></label>}
+            {f.logoUrl ? <img src={logoSrc(f.logoUrl)} alt="" className="h-14 w-14 rounded-xl border object-cover" /> : <div className="flex h-14 w-14 items-center justify-center rounded-xl border bg-surface-2 text-muted"><Building /></div>}
+            {!d && <label className="inline-flex"><input type="file" accept="image/*" hidden onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; try { const r = await api.upload(file, 'branding'); setF({ ...f, logoUrl: r.key }); } catch (er) { toast.error(er); } }} /><span className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border bg-surface px-4 text-sm font-medium shadow-sm hover:bg-surface-2"><Upload className="h-4 w-4" />Upload</span></label>}
           </div></div>
         </CardBody></Card></TabsContent>
         <TabsContent value="rules"><Card><CardBody className="grid gap-4 sm:grid-cols-2">

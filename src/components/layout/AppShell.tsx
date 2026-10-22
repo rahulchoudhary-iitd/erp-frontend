@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Bell, ChevronsLeft, KeyRound, LogOut, Menu, Moon, Search, Sun } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { api } from '@/lib/api';
+import { api, logoSrc } from '@/lib/api';
 import { useAuth, type NavItem } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { ago, titleCase } from '@/lib/format';
@@ -21,7 +21,7 @@ function Brand({ collapsed }: { collapsed?: boolean }) {
   const name = me?.enterprise?.name ?? 'ERP Platform';
   return (
     <Link to="/" className="flex h-14 items-center gap-3 px-4">
-      {me?.enterprise?.branding.logoUrl ? <img src={me.enterprise.branding.logoUrl} alt="" className="h-8 w-8 rounded-lg object-cover" /> : (
+      {me?.enterprise?.branding.logoUrl ? <img src={logoSrc(me.enterprise.branding.logoUrl)} alt="" className="h-8 w-8 rounded-lg object-cover" /> : (
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-sm font-bold text-brand-fg">{name.slice(0, 1)}</div>
       )}
       {!collapsed && <span className="truncate text-[15px] font-semibold tracking-tight">{name}</span>}

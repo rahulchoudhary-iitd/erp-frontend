@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, CalendarCheck, CheckCircle2, ClipboardCheck, FolderKanban, Package, PartyPopper, Receipt, Timer, Truck, Users } from 'lucide-react';
+import { AlertTriangle, Armchair, ArrowRight, CalendarCheck, CheckCircle2, ClipboardCheck, Clock, FolderKanban, HardHat, Package, PartyPopper, Receipt, Palette, Plane, Plus, Sparkles, Timer, Truck, Users } from 'lucide-react';
 import { Link, Navigate } from 'react-router-dom';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -8,8 +8,8 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDate, money } from '@/lib/format';
 import { cn } from '@/lib/cn';
-import { Badge } from '@/components/ui/badge';
-import { lineLabel, lineTone } from '@/lib/lines';
+import { iconFor } from '@/lib/icons';
+import { lineLabel } from '@/lib/lines';
 import CheckInCard from '@/features/attendance/CheckInCard';
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -26,7 +26,15 @@ function AttentionRow({ to, icon: I, label, n, tone = 'warn' }: { to: string; ic
 }
 
 /** One business line at a glance: deliverable health, plus the queues that belong to that line only. */
+const LINE_LOOK: Record<string, { icon: any; blurb: string; ring: string; chip: string }> = {
+  studio: { icon: Palette, blurb: 'Design & drawings', ring: 'from-indigo-500 to-violet-500', chip: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300' },
+  furniture: { icon: Armchair, blurb: 'Workshop & materials', ring: 'from-amber-500 to-orange-500', chip: 'bg-amber-500/10 text-amber-600 dark:text-amber-300' },
+  execution: { icon: HardHat, blurb: 'Sites & delivery', ring: 'from-sky-500 to-cyan-500', chip: 'bg-sky-500/10 text-sky-600 dark:text-sky-300' },
+};
+
 function LineCard({ l }: { l: any }) {
+  const look = LINE_LOOK[l.key] ?? LINE_LOOK.studio;
+  const LineIcon = look.icon;
   const pct = l.total ? Math.round((l.done / l.total) * 100) : 0;
   const to = (when: string, mine?: boolean) => `/deliverables?kind=${l.key}&when=${when}${mine ? '&mine=1' : ''}`;
   const cell = (label: string, n: number, when: string, bad?: boolean) => (
@@ -41,12 +49,13 @@ function LineCard({ l }: { l: any }) {
     l.requestsToDecide > 0 && { to: '/execution/requests', label: 'Site requests to decide', n: l.requestsToDecide },
   ].filter(Boolean) as any[];
   return (
-    <Card>
-      <CardHeader title={<span className="flex items-center gap-2">{lineLabel(l.key)} <Badge tone={lineTone(l.key) as any}>{l.total} deliverables</Badge></span>} actions={<Link className="text-sm font-medium text-brand hover:underline" to={to('open')}>Open</Link>} />
+    <Card className="overflow-hidden transition-shadow hover:shadow-lg">
+      <div className={cn('h-1.5 bg-gradient-to-r', look.ring)} />
+      <CardHeader title={<span className="flex items-center gap-3"><span className={cn('flex h-10 w-10 items-center justify-center rounded-xl', look.chip)}><LineIcon className="h-5 w-5" /></span><span><span className="block leading-tight">{lineLabel(l.key)}</span><span className="block text-xs font-normal text-muted">{look.blurb} · {l.total} deliverables</span></span></span>} actions={<Link className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline" to={to('open')}>Open<ArrowRight className="h-3.5 w-3.5" /></Link>} />
       <CardBody className="space-y-4">
         <div>
           <div className="mb-1 flex justify-between text-xs text-muted"><span>{l.done} of {l.total} done</span><span>{pct}%</span></div>
-          <div className="h-2 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} /></div>
+          <div className="h-2 overflow-hidden rounded-full bg-surface-2"><div className={cn('h-full rounded-full bg-gradient-to-r', look.ring)} style={{ width: `${pct}%` }} /></div>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {cell('In progress', l.active, 'open')}{cell('To do', l.todo, 'open')}{cell('Blocked', l.blocked, 'blocked', true)}{cell('Overdue', l.overdue, 'overdue', true)}
@@ -55,6 +64,62 @@ function LineCard({ l }: { l: any }) {
         {extra.length > 0 && <div className="border-t pt-2">{extra.map((a) => <AttentionRow key={a.label} to={a.to} icon={Package} label={a.label} n={a.n} tone="info" />)}</div>}
       </CardBody>
     </Card>
+  );
+}
+
+function Hero({ me, d, can, attentionCount }: { me: any; d: any; can: (...p: string[]) => boolean; attentionCount: number }) {
+  const att = d.myAttendance;
+  const here = att?.in && !att?.out;
+  const actions = [
+    can('attendance.self') && { to: '/attendance', icon: Clock, label: here ? 'Check out' : 'Check in' },
+    can('leave.self') && { to: '/leave', icon: Plane, label: 'Request leave' },
+    can('inventory.request') && { to: '/inventory/requests?new=1', icon: Package, label: 'Request material' },
+    can('time.self') && { to: '/time', icon: Timer, label: d.timer ? 'Timer running' : 'Start timer' },
+    can('projects.manage') && { to: '/projects', icon: Plus, label: 'New project' },
+  ].filter(Boolean) as any[];
+  const tiles = [
+    d.myWork && { label: 'Open work', value: d.myWork.total },
+    d.myWork && { label: 'Overdue', value: d.myWork.overdue, warn: d.myWork.overdue > 0 },
+    attentionCount > 0 && { label: 'Waiting on you', value: attentionCount, warn: true },
+    d.projects && { label: 'Active projects', value: d.projects.active },
+  ].filter(Boolean).slice(0, 3) as any[];
+  return (
+    <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand via-brand to-brand-strong p-6 text-brand-fg shadow-lg sm:p-8">
+      <div className="pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full bg-white/10 blur-2xl" />
+      <div className="pointer-events-none absolute -bottom-24 left-1/3 h-72 w-72 rounded-full bg-black/10 blur-3xl" />
+      <div className="relative grid gap-6 lg:grid-cols-[1fr_auto] lg:items-end">
+        <div>
+          <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium backdrop-blur"><Sparkles className="h-3.5 w-3.5" />{me?.enterprise?.name}{me?.user.role?.name ? ` · ${me.user.role.name}` : ''}</p>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">{greeting()}, {me?.user.name.split(' ')[0]}</h1>
+          <p className="mt-1.5 text-sm text-white/80">{fmtDate(d.today ?? new Date(), 'EEEE, d MMMM yyyy')}{att && <> · {here ? `You checked in at ${att.in}` : att.out ? 'Your day is done - see you tomorrow' : 'You have not checked in yet'}</>}</p>
+          {actions.length > 0 && <div className="mt-5 flex flex-wrap gap-2">{actions.map((a) => { const I = a.icon; return <Link key={a.label} to={a.to} className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-3.5 py-2 text-sm font-medium backdrop-blur transition hover:bg-white/25"><I className="h-4 w-4" />{a.label}</Link>; })}</div>}
+        </div>
+        {tiles.length > 0 && (
+          <div className="grid grid-cols-3 gap-3">{tiles.map((t) => (
+            <div key={t.label} className="min-w-[5.5rem] rounded-2xl bg-white/15 px-4 py-3 text-center backdrop-blur"><p className={cn('text-3xl font-semibold tabular', t.warn && 'text-amber-200')}>{t.value}</p><p className="mt-0.5 text-xs text-white/80">{t.label}</p></div>
+          ))}</div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Everything this person can open, grouped the way the sidebar groups it - a map of the workspace. */
+function Workspace({ nav }: { nav: any[] }) {
+  const groups = new Map<string, any[]>();
+  for (const n of nav) { if (n.path === '/') continue; const g = n.section ?? 'General'; groups.set(g, [...(groups.get(g) ?? []), n]); }
+  if (!groups.size) return null;
+  return (
+    <div>
+      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">Your workspace</h2>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {[...groups.entries()].map(([name, items]) => (
+          <Card key={name} className="p-4"><p className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-subtle">{name}</p>
+            <div className="grid grid-cols-2 gap-1.5">{items.slice(0, 8).map((n) => { const I = iconFor(n.icon); return (
+              <Link key={n.key} to={n.path} className="group flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition-colors hover:bg-brand-soft hover:text-brand-strong"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-muted transition-colors group-hover:bg-brand/10 group-hover:text-brand"><I className="h-4 w-4" /></span><span className="truncate">{n.label}</span></Link>); })}</div></Card>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -77,7 +142,7 @@ export function Home() {
 
   return (
     <div className="space-y-6">
-      <div><h1 className="text-2xl font-semibold tracking-tight">{greeting()}, {me?.user.name.split(' ')[0]}</h1><p className="mt-1 text-sm text-muted">{fmtDate(d.today ?? new Date(), 'EEEE, d MMMM yyyy')}</p></div>
+      <Hero me={me} d={d} can={can} attentionCount={attention.reduce((a: number, x: any) => a + x.n, 0)} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {isLoading && [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
@@ -95,6 +160,8 @@ export function Home() {
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{d.lines.map((l: any) => <LineCard key={l.key} l={l} />)}</div>
         </div>
       )}
+
+      {me?.nav && <Workspace nav={me.nav} />}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">

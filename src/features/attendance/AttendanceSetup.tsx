@@ -17,9 +17,8 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { addDays } from 'date-fns';
-import { toYmd } from '@/lib/format';
 import { downloadCsv, readTable, toObjects } from '@/lib/csv';
-import { ago, fmtDate, hm12 } from '@/lib/format';
+import { ago, fmtDate, hm12, toYmd } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 

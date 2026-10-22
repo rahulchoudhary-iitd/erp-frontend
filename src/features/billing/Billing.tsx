@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, FileText, Plus, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { StatusBadge } from '@/components/ui/badge';
+import { Badge, StatusBadge } from '@/components/ui/badge';
+import { LineChips } from '@/components/LineChips';
+import { lineLabel, lineTone, type LineKey } from '@/lib/lines';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
@@ -23,17 +25,20 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 // ----------------------------------------------------------------------------- list
 export default function BillingPage() {
-  const { can } = useAuth();
   const nav = useNavigate();
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
-  const rec = useQuery({ queryKey: ['receivables'], queryFn: () => api.get('/billing/receivables') });
-  const { data, isLoading } = useQuery({ queryKey: ['invoices', status, q, page], queryFn: () => api.get('/billing/invoices', { status: status || undefined, q: q || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  const [line, setLine] = useState<LineKey | ''>('');
+  const rec = useQuery({ queryKey: ['receivables', line], queryFn: () => api.get('/billing/receivables', { kind: line || undefined }) });
+  const { data, isLoading } = useQuery({ queryKey: ['invoices', line, status, q, page], queryFn: () => api.get('/billing/invoices', { kind: line || undefined, status: status || undefined, q: q || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  const lines: Array<{ key: LineKey; label: string; canManage: boolean }> = data?.lines ?? [];
+  const canCreate = lines.some((l) => l.canManage);
   const b = rec.data?.buckets;
   return (
     <>
-      <PageHeader title="Billing" description="Invoices, payments and what customers owe you." actions={can('billing.manage') && <Button asChild><Link to="/billing/new"><Plus />New invoice</Link></Button>} />
+      <PageHeader title="Billing" description="Invoices, payments and what customers owe you." actions={canCreate && <Button asChild><Link to={`/billing/new${line ? `?kind=${line}` : ''}`}><Plus />New {line ? lineLabel(line).toLowerCase() : ''} invoice</Link></Button>} />
+      {lines.length > 1 && <div className="mb-4 flex flex-wrap gap-2">{[{ key: '' as const, label: 'All', n: Object.values<number>(data?.counts ?? {}).reduce((a, b) => a + b, 0) }, ...lines.map((l) => ({ key: l.key, label: l.label, n: data?.counts?.[l.key] ?? 0 }))].map((c) => <button key={c.key} onClick={() => { setLine(c.key); setPage(1); }} className={`flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition ${line === c.key ? 'border-brand/40 bg-brand-soft text-brand-strong' : 'bg-surface hover:bg-surface-2'}`}>{c.label}<span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs tabular text-muted">{c.n}</span></button>)}</div>}
       <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Outstanding" value={money(rec.data?.total ?? 0, { compact: true })} hint={`${rec.data?.openInvoices ?? 0} open invoices`} icon={Banknote} />
         <Stat label="Not yet due" value={money(b?.current ?? 0, { compact: true })} tone="ok" />
@@ -44,7 +49,7 @@ export default function BillingPage() {
         <div className="w-44"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['draft', 'issued', 'partially_paid', 'paid', 'cancelled'].map((s) => ({ value: s, label: titleCase(s) }))} /></div></div>
       <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/billing/${idOf(r)}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No invoices yet' }}
         columns={[
-          { header: 'Invoice', accessorKey: 'invoiceNumber', cell: ({ row: { original: i } }: any) => <span className="font-medium">{i.invoiceNumber ?? 'Draft'}</span> },
+          { header: 'Invoice', accessorKey: 'invoiceNumber', cell: ({ row: { original: i } }: any) => <div className="flex items-center gap-2"><span className="font-medium">{i.invoiceNumber ?? 'Draft'}</span><Badge tone={lineTone(i.kind) as any}>{lineLabel(i.kind)}</Badge></div> },
           { header: 'Customer', accessorKey: 'customerName', cell: ({ row: { original: i } }: any) => <div><p>{i.customerName}</p><p className="text-xs text-muted">{i.projectName}</p></div> },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
           { header: 'Due', accessorKey: 'dueDate', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
@@ -64,23 +69,28 @@ export function InvoiceEditor() {
   const nav = useNavigate();
   const { options: projects } = useProjects();
   const { me } = useAuth();
+  const [kind, setKind] = useState<LineKey>((sp.get('kind') as LineKey) || 'studio');
+  const lineList = useQuery({ queryKey: ['invoices', 'lines'], queryFn: () => api.get('/billing/invoices', { limit: 1 }), staleTime: 60_000 });
+  const manageable: LineKey[] = (lineList.data?.lines ?? []).filter((l: any) => l.canManage).map((l: any) => l.key);
+  useEffect(() => { if (!id && manageable.length && !manageable.includes(kind)) setKind(manageable[0]); }, [lineList.data]); // eslint-disable-line
   const existing = useQuery({ queryKey: ['invoice', id], queryFn: () => api.get(`/billing/invoices/${id}`), enabled: !!id });
   const [f, setF] = useState<any>({ projectId: sp.get('project') ?? '', customerName: '', customerContact: '', customerGstin: '', customerAddress: '', taxTreatment: 'intra_state', taxRatePercent: me?.enterprise?.settings.defaultTaxPercent ?? 18, dueDate: '', notes: '', lines: [{ description: '', hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: '' }] });
-  useEffect(() => { const i = existing.data; if (i) setF({ projectId: i.projectId, customerName: i.customerName, customerContact: i.customerContact ?? '', customerGstin: i.customerGstin ?? '', customerAddress: i.customerAddress ?? '', taxTreatment: i.taxTreatment, taxRatePercent: i.taxRatePercent, dueDate: i.dueDate ?? '', notes: i.notes ?? '', lines: i.lines.map((l: any) => ({ description: l.description, hsn: l.hsn ?? '', qty: String(l.qty), unitPrice: String(l.unitPrice), taxPercent: l.taxPercent ?? '', deliverableId: l.deliverableId ?? '' })) }); }, [existing.data]);
-  const billable = useQuery({ queryKey: ['billable', f.projectId], queryFn: () => api.get(`/billing/billable/${f.projectId}`), enabled: !!f.projectId });
+  useEffect(() => { const i = existing.data; if (i) setKind(i.kind ?? 'studio'); if (i) setF({ projectId: i.projectId, customerName: i.customerName, customerContact: i.customerContact ?? '', customerGstin: i.customerGstin ?? '', customerAddress: i.customerAddress ?? '', taxTreatment: i.taxTreatment, taxRatePercent: i.taxRatePercent, dueDate: i.dueDate ?? '', notes: i.notes ?? '', lines: i.lines.map((l: any) => ({ description: l.description, hsn: l.hsn ?? '', qty: String(l.qty), unitPrice: String(l.unitPrice), taxPercent: l.taxPercent ?? '', deliverableId: l.deliverableId ?? '' })) }); }, [existing.data]);
+  const billable = useQuery({ queryKey: ['billable', f.projectId, kind], queryFn: () => api.get(`/billing/billable/${f.projectId}`, { kind }), enabled: !!f.projectId });
   useEffect(() => { const p = billable.data?.project; if (p && !id && !f.customerName && p.customer) setF((x: any) => ({ ...x, customerName: p.customer })); }, [billable.data]); // eslint-disable-line
   const set = (i: number, p: any) => setF({ ...f, lines: f.lines.map((l: any, j: number) => (j === i ? { ...l, ...p } : l)) });
   const sub = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * (+l.unitPrice || 0), 0);
   const tax = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * (+l.unitPrice || 0) * ((l.taxPercent === '' ? +f.taxRatePercent : +l.taxPercent) / 100), 0);
   const valid = f.projectId && f.customerName && f.lines.some((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '');
-  const body = () => ({ ...(id ? {} : { projectId: f.projectId }), customerName: f.customerName, customerContact: f.customerContact || undefined, customerGstin: f.customerGstin || undefined, customerAddress: f.customerAddress || undefined, taxTreatment: f.taxTreatment, taxRatePercent: +f.taxRatePercent, dueDate: f.dueDate || undefined, notes: f.notes || undefined, lines: f.lines.filter((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '').map((l: any) => ({ description: l.description, hsn: l.hsn || undefined, qty: +l.qty, unitPrice: +l.unitPrice, taxPercent: l.taxPercent === '' ? undefined : +l.taxPercent, deliverableId: l.deliverableId || undefined })) });
+  const body = () => ({ ...(id ? {} : { projectId: f.projectId, kind }), customerName: f.customerName, customerContact: f.customerContact || undefined, customerGstin: f.customerGstin || undefined, customerAddress: f.customerAddress || undefined, taxTreatment: f.taxTreatment, taxRatePercent: +f.taxRatePercent, dueDate: f.dueDate || undefined, notes: f.notes || undefined, lines: f.lines.filter((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '').map((l: any) => ({ description: l.description, hsn: l.hsn || undefined, qty: +l.qty, unitPrice: +l.unitPrice, taxPercent: l.taxPercent === '' ? undefined : +l.taxPercent, deliverableId: l.deliverableId || undefined })) });
   const save = useMutation({ mutationFn: () => (id ? api.patch(`/billing/invoices/${id}`, body()) : api.post('/billing/invoices', body())), onSuccess: (r: any) => { toast.success('Draft saved'); qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['invoice'] }); nav(`/billing/${idOf(r)}`); }, onError: (e) => toast.error(e) });
   return (
     <>
-      <PageHeader back={<Link to="/billing" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Billing</Link>} title={id ? 'Edit draft invoice' : 'New invoice'} actions={<Button loading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>Save draft</Button>} />
+      <PageHeader back={<Link to="/billing" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Billing</Link>} title={id ? `Edit draft ${lineLabel(kind).toLowerCase()} invoice` : `New ${lineLabel(kind).toLowerCase()} invoice`} actions={<Button loading={save.isPending} disabled={!valid} onClick={() => save.mutate()}>Save draft</Button>} />
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="space-y-5">
           <Card className="grid gap-4 p-5 sm:grid-cols-2">
+            {!id && manageable.length > 1 && <Field label="Business line" required hint="Invoices are numbered and tracked separately per line" className="sm:col-span-2"><LineChips lines={manageable} value={kind} onChange={(k) => { setKind(k); setF({ ...f, lines: f.lines.map((l: any) => ({ ...l, deliverableId: '' })) }); }} /></Field>}
             <Field label="Project" required><Combobox disabled={!!id} value={f.projectId} onChange={(v) => setF({ ...f, projectId: v })} options={projects} placeholder="Choose project" /></Field>
             <Field label="Due date"><Input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} /></Field>
             <Field label="Customer" required><Input value={f.customerName} onChange={(e) => setF({ ...f, customerName: e.target.value })} /></Field>
@@ -130,10 +140,10 @@ export function InvoiceView() {
   const canPay = ['issued', 'partially_paid'].includes(i.status) && can('billing.payments');
   return (
     <>
-      <div className="print:hidden"><PageHeader back={<Link to="/billing" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Billing</Link>} title={<span className="flex items-center gap-3">{i.invoiceNumber ?? 'Draft invoice'}<StatusBadge status={i.status} /></span>}
+      <div className="print:hidden"><PageHeader back={<Link to="/billing" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Billing</Link>} title={<span className="flex items-center gap-3">{i.invoiceNumber ?? 'Draft invoice'}<Badge tone={lineTone(i.kind) as any}>{lineLabel(i.kind)}</Badge><StatusBadge status={i.status} /></span>}
         actions={<><Button variant="outline" onClick={() => window.print()}><FileText />Print</Button>
-          {i.status === 'draft' && can('billing.manage') && <><Button variant="outline" asChild><Link to={`/billing/${id}/edit`}>Edit</Link></Button><Button loading={issue.isPending} onClick={() => issue.mutate()}><Send />Issue</Button></>}
-          {['draft', 'issued'].includes(i.status) && can('billing.manage') && <Button variant="ghost" className="text-bad" onClick={() => cancel.mutate()}>Cancel</Button>}
+          {i.status === 'draft' && i.canManage && <><Button variant="outline" asChild><Link to={`/billing/${id}/edit`}>Edit</Link></Button><Button loading={issue.isPending} onClick={() => issue.mutate()}><Send />Issue</Button></>}
+          {['draft', 'issued'].includes(i.status) && i.canManage && <Button variant="ghost" className="text-bad" onClick={() => cancel.mutate()}>Cancel</Button>}
           {canPay && <Button onClick={() => { setP({ ...p, amount: String(bal) }); setPaying(true); }}><Banknote />Record payment</Button>}</>} /></div>
       <Card className="mx-auto max-w-4xl p-8 print:border-0 print:shadow-none">
         <div className="flex justify-between"><div><p className="text-xl font-semibold">{s.legalName || s.name}</p><p className="text-sm text-muted">{[s.addressLine1, s.addressLine2, s.city, s.state, s.pincode].filter(Boolean).join(', ')}</p>{s.gstNumber && <p className="text-sm text-muted">GSTIN {s.gstNumber}</p>}</div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">TAX INVOICE</p><p className="text-sm text-muted">{i.invoiceNumber ?? 'DRAFT'}{i.issueDate ? ` · ${fmtDate(i.issueDate)}` : ''}</p>{i.dueDate && <p className="text-sm text-muted">Due {fmtDate(i.dueDate)}</p>}</div></div>

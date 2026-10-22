@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus'
 import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { readTable, toObjects } from '@/lib/csv';
+import { downloadCsv, readTable, toObjects } from '@/lib/csv';
 import { num } from '@/lib/format';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from './shared';
@@ -139,14 +139,7 @@ const DEMO = [
   ['Hardware', 'Screws', 'Screw 1.5 inch', 'box', 'SCR-15', '10', '40', '120', 'Main store'],
   ['Finishing', 'Adhesives', 'Wood adhesive 5L', 'can', '', '5', '', '', ''],
 ];
-const downloadDemo = () => {
-  const csv = '\ufeff' + DEMO.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'furniture-catalog-demo.csv';
-  a.click();
-  URL.revokeObjectURL(a.href);
-};
+const downloadDemo = () => downloadCsv('furniture-catalog-demo.csv', DEMO);
 
 function ImportTab() {
   const toast = useToast();

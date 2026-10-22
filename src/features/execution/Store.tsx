@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Scale, Upload, Warehouse } from 'lucide-react';
+import { Download, Plus, Scale, Upload, Warehouse } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus'
 import { PageHeader, Stat } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { readTable, toObjects } from '@/lib/csv';
+import { downloadCsv, readTable, toObjects } from '@/lib/csv';
 import { num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
@@ -53,6 +53,16 @@ function AdjustModal({ item, onClose }: { item: ExecItem | null; onClose: () => 
   );
 }
 
+const DEMO = [
+  ['Name', 'Unit', 'Group', 'Qty'],
+  ['Cement 50kg bag', 'bag', 'Civil', '200'],
+  ['TMT bar 12mm', 'kg', 'Civil', '1500'],
+  ['River sand', 'cft', 'Civil', '800'],
+  ['Wall putty 20kg', 'bag', 'Finishing', '60'],
+  ['Emulsion paint 20L', 'bucket', 'Finishing', '25'],
+  ['PVC pipe 1 inch', 'pcs', 'Plumbing', ''],
+];
+
 function ImportModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -62,7 +72,7 @@ function ImportModal({ open, onClose }: { open: boolean; onClose: () => void }) 
   const pick = async (file?: File) => { if (!file) return; try { setRows(toObjects(await readTable(file), { name: ['name', 'item'], unit: ['unit', 'uom'], group: ['group', 'category'], qty: ['qty', 'quantity', 'stock'] }).filter((r) => r.name && r.unit).map((r) => ({ ...r, qty: r.qty ? +r.qty : undefined }))); } catch (e) { toast.error(e); } };
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Import items" description="CSV or Excel with columns Name, Unit, Group (optional), Qty (optional). Existing names are skipped." footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!rows.length} onClick={() => m.mutate()}>Import {rows.length || ''}</Button></>}>
-      <input ref={ref} hidden type="file" accept=".csv,.xlsx" onChange={(e) => pick(e.target.files?.[0])} /><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button>{!!rows.length && <p className="mt-3 text-sm text-muted">{rows.length} items ready.</p>}
+      <input ref={ref} hidden type="file" accept=".csv,.xlsx" onChange={(e) => pick(e.target.files?.[0])} /><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button> <Button variant="ghost" onClick={() => downloadCsv('execution-items-demo.csv', DEMO)}><Download />Download demo file</Button>{!!rows.length && <p className="mt-3 text-sm text-muted">{rows.length} items ready.</p>}
     </Modal>
   );
 }

@@ -37,3 +37,13 @@ export function toObjects(rows: string[][], aliases: Record<string, string[]>): 
   }
   return rows.slice(1).map((r) => Object.fromEntries(Object.entries(idx).map(([f, i]) => [f, (r[i] ?? '').trim()])));
 }
+
+/** Saves rows as a CSV file (opens cleanly in Excel) - used for demo import files. */
+export function downloadCsv(filename: string, rows: string[][]) {
+  const csv = '\ufeff' + rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}

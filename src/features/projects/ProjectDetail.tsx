@@ -21,7 +21,8 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { fmtDate, money } from '@/lib/format';
 import { useLocalState } from '@/lib/hooks';
-import { lineLabel, useLines } from '@/lib/lines';
+import { LineChips } from '@/components/LineChips';
+import { lineLabel, useLines, type LineKey } from '@/lib/lines';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import DeliverableSheet from './DeliverableSheet';
@@ -161,20 +162,24 @@ function TrackerTab({ projectId }: { projectId: string }) {
   const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const edit = can('projects.manage', 'deliverables.manage', 'deliverables.update');
-  const { data, isLoading } = useQuery({ queryKey: ['tracker', projectId], queryFn: () => api.get<TrackerData>(`/projects/${projectId}/tracker`) });
-  const tpls = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
+  const { enabled, canManage } = useLines();
+  const [kind, setKind] = useState<LineKey>(enabled[0]?.key ?? 'studio');
+  const edit = can('projects.manage', 'deliverables.update') || canManage(kind);
+  const { data, isLoading } = useQuery({ queryKey: ['tracker', projectId, kind], queryFn: () => api.get<TrackerData>(`/projects/${projectId}/tracker?kind=${kind}`) });
+  const tpls = useQuery({ queryKey: ['tracker-templates', kind], queryFn: () => api.get<any[]>(`/project-setup/tracker-templates?kind=${kind}`) });
   const [v, setV] = useState<TrackerData | null>(null);
   useEffect(() => { if (data) setV({ statusOptions: data.statusOptions ?? [], stages: data.stages ?? [] }); }, [data]);
-  const save = useMutation({ mutationFn: () => api.put(`/projects/${projectId}/tracker`, v), onSuccess: () => { toast.success('Tracker saved'); qc.invalidateQueries({ queryKey: ['tracker', projectId] }); }, onError: (e) => toast.error(e) });
+  const save = useMutation({ mutationFn: () => api.put(`/projects/${projectId}/tracker`, { ...v, kind }), onSuccess: () => { toast.success('Tracker saved'); qc.invalidateQueries({ queryKey: ['tracker', projectId] }); }, onError: (e) => toast.error(e) });
   const apply = useMutation({ mutationFn: (id: string) => api.post(`/projects/${projectId}/tracker/apply/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['tracker', projectId] }), onError: (e) => toast.error(e) });
-  if (isLoading || !v) return <Skeleton className="h-64" />;
+  const chips = <LineChips lines={enabled.map((l) => l.key)} value={kind} onChange={(k) => { setV(null); setKind(k); }} locked={(k) => !canManage(k) && !can('projects.manage', 'deliverables.update')} />;
+  if (isLoading || !v) return <div className="space-y-5">{chips}<Skeleton className="h-64" /></div>;
   const empty = !v.stages.length;
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">A free-form checklist for tracking stages of work: tick the phases each item has reached.</p>
+      {chips}
+      <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">The {lineLabel(kind).toLowerCase()} tracker: a checklist of stages of work - tick the phases each item has reached.</p>
         <div className="flex items-center gap-2">{can('projects.manage') && tpls.data && tpls.data.length > 0 && <div className="w-52"><Select size="sm" value="" allowEmpty emptyLabel="Apply template…" placeholder="Apply template…" onChange={(id) => id && confirm('Replace the current tracker with this template?') && apply.mutate(id)} options={tpls.data.map((t) => ({ value: idOf(t), label: t.name }))} /></div>}{edit && <Button size="sm" loading={save.isPending} onClick={() => save.mutate()}><Save />Save</Button>}</div></div>
-      {empty && !edit ? <Card><EmptyState icon={ClipboardList} title="No tracker set up" /></Card> : <TrackerEditor value={v} onChange={setV} readOnly={!edit} />}
+      {empty && !edit ? <Card><EmptyState icon={ClipboardList} title={`No ${lineLabel(kind).toLowerCase()} tracker set up`} /></Card> : <TrackerEditor value={v} onChange={setV} readOnly={!edit} />}
     </div>
   );
 }

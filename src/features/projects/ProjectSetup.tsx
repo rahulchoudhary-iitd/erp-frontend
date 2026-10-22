@@ -13,7 +13,8 @@ import { EmptyState, PageHeader, Switch } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { idOf } from '@/lib/queries';
-import { lineLabel, lineTone, useLines } from '@/lib/lines';
+import { LineChips } from '@/components/LineChips';
+import { lineLabel, lineTone, useLines, type LineKey } from '@/lib/lines';
 import { useToast } from '@/lib/toast';
 import TrackerEditor, { type TrackerData } from './Tracker';
 
@@ -49,10 +50,10 @@ function TemplateEditor({ t, onClose }: { t: any | null; onClose: () => void }) 
   const toast = useToast();
   const qc = useQueryClient();
   const wfs = useQuery({ queryKey: ['workflows'], queryFn: () => api.get<any[]>('/project-setup/workflows') });
-  const trk = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
+  const trkAll = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
   const { enabled } = useLines();
   const [f, setF] = useState<any>({ kind: 'studio', name: '', description: '', workflowId: '', trackerTemplateId: '', items: [] });
-  useEffect(() => { if (t) setF(t.id ?? t._id ? { id: idOf(t), kind: t.kind ?? 'studio', name: t.name, description: t.description ?? '', workflowId: t.workflowId ?? '', trackerTemplateId: t.trackerTemplateId ?? '', items: t.items.map((i: any) => ({ ...i })) } : { kind: enabled[0]?.key ?? 'studio', name: '', description: '', workflowId: '', trackerTemplateId: '', items: [{ key: 'step1', name: '', dependsOn: [], offsetDays: 0 }] }); }, [t]);
+  useEffect(() => { if (t) setF(t.id ?? t._id ? { id: idOf(t), kind: t.kind ?? 'studio', name: t.name, description: t.description ?? '', workflowId: t.workflowId ?? '', trackerTemplateId: t.trackerTemplateId ?? '', items: t.items.map((i: any) => ({ ...i })) } : { kind: t.kind ?? enabled[0]?.key ?? 'studio', name: '', description: '', workflowId: '', trackerTemplateId: '', items: [{ key: 'step1', name: '', dependsOn: [], offsetDays: 0 }] }); }, [t]);
   const save = useMutation({ mutationFn: () => { const b = { kind: f.kind, name: f.name, description: f.description || undefined, workflowId: f.workflowId || undefined, trackerTemplateId: f.trackerTemplateId || undefined, items: f.items.map((i: any) => ({ key: i.key, name: i.name, dependsOn: i.dependsOn ?? [], offsetDays: i.offsetDays === '' || i.offsetDays === undefined ? undefined : +i.offsetDays })) }; return f.id ? api.put(`/project-setup/templates/${f.id}`, b) : api.post('/project-setup/templates', b); }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['project-templates'] }); onClose(); }, onError: (e) => toast.error(e) });
   const set = (i: number, p: any) => setF({ ...f, items: f.items.map((it: any, j: number) => (j === i ? { ...it, ...p } : it)) });
   const remove = (i: number) => { const key = f.items[i].key; setF({ ...f, items: f.items.filter((_: any, j: number) => j !== i).map((it: any) => ({ ...it, dependsOn: it.dependsOn.filter((d: string) => d !== key) })) }); };
@@ -60,7 +61,7 @@ function TemplateEditor({ t, onClose }: { t: any | null; onClose: () => void }) 
     <Modal open={!!t} onOpenChange={(o) => !o && onClose()} size="xl" title={f.id ? 'Edit template' : 'New project template'} description="Deliverables and their dependencies, created automatically for each new project."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.name.trim() || f.items.some((i: any) => !i.name.trim())} onClick={() => save.mutate()}>Save template</Button></>}>
       <div className="space-y-5">
-        <div className="grid gap-4 sm:grid-cols-3"><Field label="Name" className="sm:col-span-2"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field><Field label="Business line" hint="Whose deliverables these are"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={enabled.map((l) => ({ value: l.key, label: l.label }))} /></Field><Field label="Workflow"><Select allowEmpty emptyLabel="Default" value={f.workflowId} onChange={(v) => setF({ ...f, workflowId: v })} options={(wfs.data ?? []).map((w) => ({ value: idOf(w), label: w.name }))} placeholder="Default" /></Field><Field label="Tracker"><Select allowEmpty emptyLabel="None" value={f.trackerTemplateId} onChange={(v) => setF({ ...f, trackerTemplateId: v })} options={(trk.data ?? []).map((w) => ({ value: idOf(w), label: w.name }))} placeholder="None" /></Field></div>
+        <div className="grid gap-4 sm:grid-cols-3"><Field label="Name" className="sm:col-span-2"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field><Field label="Business line" hint="Whose deliverables these are"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v, trackerTemplateId: '' })} options={enabled.map((l) => ({ value: l.key, label: l.label }))} /></Field><Field label="Workflow"><Select allowEmpty emptyLabel="Default" value={f.workflowId} onChange={(v) => setF({ ...f, workflowId: v })} options={(wfs.data ?? []).map((w) => ({ value: idOf(w), label: w.name }))} placeholder="Default" /></Field><Field label="Tracker"><Select allowEmpty emptyLabel="None" value={f.trackerTemplateId} onChange={(v) => setF({ ...f, trackerTemplateId: v })} options={(trkAll.data ?? []).filter((x) => (x.kind ?? 'studio') === f.kind).map((w) => ({ value: idOf(w), label: w.name }))} placeholder="None" /></Field></div>
         <Field label="Description"><Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
         <div>
           <div className="mb-2 flex items-center justify-between"><p className="text-sm font-semibold">Deliverables ({f.items.length})</p><Button size="sm" variant="outline" onClick={() => setF({ ...f, items: [...f.items, { key: `step${f.items.length + 1}_${Math.random().toString(36).slice(2, 5)}`, name: '', dependsOn: [], offsetDays: '' }] })}><Plus />Add</Button></div>
@@ -81,20 +82,24 @@ function TemplateEditor({ t, onClose }: { t: any | null; onClose: () => void }) 
 function TrackerTemplates() {
   const toast = useToast();
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
+  const { enabled } = useLines();
+  const [kind, setKind] = useState<LineKey>(enabled[0]?.key ?? 'studio');
+  const all = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
+  const data = (all.data ?? []).filter((t) => (t.kind ?? 'studio') === kind);
   const library = useQuery({ queryKey: ['tracker-library'], queryFn: () => api.get<any[]>('/project-setup/tracker-library') });
   const install = useMutation({ mutationFn: (key: string) => api.post(`/project-setup/tracker-library/${key}/install`), onSuccess: () => { toast.success('Tracker template installed'); qc.invalidateQueries({ queryKey: ['tracker-templates'] }); qc.invalidateQueries({ queryKey: ['project-templates'] }); }, onError: (e) => toast.error(e) });
-  const have = new Set((data ?? []).map((t) => t.name));
+  const have = new Set(data.map((t) => t.name));
   const [edit, setEdit] = useState<any | null>(null);
   const [name, setName] = useState('');
   const [v, setV] = useState<TrackerData>({ statusOptions: [], stages: [] });
   const [del, setDel] = useState<any | null>(null);
   useEffect(() => { if (edit) { setName(edit.name ?? ''); setV({ statusOptions: edit.statusOptions ?? [], stages: edit.stages ?? [] }); } }, [edit]);
-  const save = useMutation({ mutationFn: () => (edit.id ?? edit._id ? api.put(`/project-setup/tracker-templates/${idOf(edit)}`, { name, ...v }) : api.post('/project-setup/tracker-templates', { name, ...v })), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tracker-templates'] }); setEdit(null); }, onError: (e) => toast.error(e) });
+  const save = useMutation({ mutationFn: () => (edit.id ?? edit._id ? api.put(`/project-setup/tracker-templates/${idOf(edit)}`, { name, kind, ...v }) : api.post('/project-setup/tracker-templates', { name, kind, ...v })), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tracker-templates'] }); setEdit(null); }, onError: (e) => toast.error(e) });
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">{library.data?.filter((l) => !have.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount} items)</Button>)}<Button onClick={() => setEdit({ statusOptions: ['Design', 'Drawing', 'Selection', 'Procurement', 'Execution'], stages: [] })}><Plus />New tracker template</Button></div>
-      {!data?.length ? <Card><EmptyState icon={ClipboardList} title="No tracker templates" description="Define a reusable checklist of stages and items, then apply it to any project." /></Card> : (
+      <div className="mb-4"><LineChips lines={enabled.map((l) => l.key)} value={kind} onChange={setKind} /></div>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">{library.data?.filter((l) => l.kind === kind && !have.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount} items)</Button>)}<Button onClick={() => setEdit({ statusOptions: ['Design', 'Drawing', 'Selection', 'Procurement', 'Execution'], stages: [] })}><Plus />New tracker template</Button></div>
+      {!data.length ? <Card><EmptyState icon={ClipboardList} title={`No ${lineLabel(kind).toLowerCase()} tracker templates`} description="Define a reusable checklist of stages and items, then apply it to a project's tracker for this business line." /></Card> : (
         <div className="grid gap-4 md:grid-cols-2">{data.map((t) => <Card key={idOf(t)} className="flex items-center gap-4 p-4"><div className="min-w-0 flex-1"><p className="font-medium">{t.name}</p><p className="text-xs text-muted">{t.stages.length} stages · {t.statusOptions.length} phases</p></div><Button variant="ghost" size="icon-sm" onClick={() => setEdit(t)}><Pencil /></Button><Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => setDel(t)}><Trash2 /></Button></Card>)}</div>
       )}
       <Modal open={!!edit} onOpenChange={(o) => !o && setEdit(null)} size="xl" title="Tracker template" footer={<><Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button><Button loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
@@ -113,6 +118,9 @@ export default function ProjectSetup() {
   const library = useQuery({ queryKey: ['template-library'], queryFn: () => api.get<any[]>('/project-setup/template-library') });
   const install = useMutation({ mutationFn: (key: string) => api.post(`/project-setup/template-library/${key}/install`), onSuccess: () => { toast.success('Template installed'); qc.invalidateQueries({ queryKey: ['project-templates'] }); }, onError: (e) => toast.error(e) });
   const installed = new Set((tpls.data ?? []).map((t) => t.name));
+  const { enabled } = useLines();
+  const [tkind, setTkind] = useState<LineKey>(enabled[0]?.key ?? 'studio');
+  const lineTpls = (tpls.data ?? []).filter((t) => (t.kind ?? 'studio') === tkind);
   const [wf, setWf] = useState<any | null>(null);
   const [tp, setTp] = useState<any | null>(null);
   const [delT, setDelT] = useState<any | null>(null);
@@ -130,11 +138,12 @@ export default function ProjectSetup() {
           ))}</div>
         </TabsContent>
         <TabsContent value="templates">
+          <div className="mb-4"><LineChips lines={enabled.map((l) => l.key)} value={tkind} onChange={setTkind} /></div>
           <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-            {library.data?.filter((l) => !installed.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount})</Button>)}
-            <Button onClick={() => setTp({})}><Plus />New template</Button></div>
-          {!tpls.data?.length ? <Card><EmptyState icon={Workflow} title="No templates yet" description="A template lists the deliverables (and what depends on what) a type of project always needs." /></Card> : (
-            <div className="grid gap-4 md:grid-cols-2">{tpls.data.map((t) => (
+            {library.data?.filter((l) => l.kind === tkind && !installed.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount})</Button>)}
+            <Button onClick={() => setTp({ kind: tkind })}><Plus />New {lineLabel(tkind).toLowerCase()} template</Button></div>
+          {!lineTpls.length ? <Card><EmptyState icon={Workflow} title={`No ${lineLabel(tkind).toLowerCase()} templates yet`} description="A template lists the deliverables (and what depends on what) a type of project always needs." /></Card> : (
+            <div className="grid gap-4 md:grid-cols-2">{lineTpls.map((t) => (
               <Card key={idOf(t)} className="p-5"><div className="flex items-start justify-between"><div><h3 className="flex items-center gap-2 font-semibold">{t.name}<Badge tone={lineTone(t.kind) as any}>{lineLabel(t.kind)}</Badge></h3>{t.description && <p className="mt-0.5 text-sm text-muted">{t.description}</p>}</div><div className="flex gap-1"><Button variant="ghost" size="icon-sm" onClick={() => setTp(t)}><Pencil /></Button><Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => setDelT(t)}><Trash2 /></Button></div></div><p className="mt-3 text-xs text-muted">{t.items.length} deliverables · {t.items.filter((i: any) => i.dependsOn.length).length} with dependencies</p></Card>
             ))}</div>
           )}

@@ -41,6 +41,7 @@ const ExecDispatches = lazy(() => import('@/features/execution/Dispatches'));
 const ExecStore = lazy(() => import('@/features/execution/Store'));
 const ExecPurchases = lazy(() => import('@/features/execution/Purchases'));
 const ExecReturns = lazy(() => import('@/features/execution/Returns'));
+const AllDeliverables = lazy(() => import('@/features/projects/AllDeliverables'));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -71,6 +72,7 @@ export const router = createBrowserRouter([
           { path: 'holidays', element: el(Holidays, { module: 'attendance', perms: ['attendance.self', 'holidays.manage'] }) },
           { path: 'leave', element: el(LeavePage, { module: 'leave', perms: ['leave.self', 'leave.approve', 'leave.view_all'] }) },
           { path: 'leave/setup', element: el(LeaveSetup, { module: 'leave', perms: ['leave.configure'] }) },
+          { path: 'deliverables', element: el(AllDeliverables, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },
           { path: 'projects', element: el(ProjectsPage, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },
           { path: 'projects/setup', element: el(ProjectSetup, { module: 'projects', perms: ['projects.templates'] }) },
           { path: 'projects/:id', element: el(ProjectDetail, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },

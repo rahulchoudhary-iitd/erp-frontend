@@ -21,6 +21,7 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { fmtDate, money } from '@/lib/format';
 import { useLocalState } from '@/lib/hooks';
+import { lineLabel, useLines } from '@/lib/lines';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import DeliverableSheet from './DeliverableSheet';
@@ -72,7 +73,6 @@ function Column({ s, items, onOpen }: { s: any; items: any[]; onOpen: (id: strin
 }
 
 function Deliverables({ projectId }: { projectId: string }) {
-  const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const [sp, setSp] = useSearchParams();
@@ -82,9 +82,15 @@ function Deliverables({ projectId }: { projectId: string }) {
   const { data, isLoading } = useQuery({ queryKey: ['deliverables', projectId], queryFn: () => api.get(`/projects/${projectId}/deliverables`) });
   const unread = useQuery({ queryKey: ['unread', projectId], queryFn: () => api.get<Record<string, boolean>>(`/projects/${projectId}/unread`), refetchInterval: 30_000 });
   const sel = sp.get('d');
-  const manage = can('deliverables.manage');
+  const [applying, setApplying] = useState(false);
+  const [lineSel, setLineSel] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const list: any[] = data?.deliverables ?? [];
+  const all: any[] = data?.deliverables ?? [];
+  const lines: Array<{ key: string; label: string; canManage: boolean }> = data?.lines ?? [];
+  // open on the line the person works in: first one they manage that has items, else any with items, else the first
+  const cur = lineSel && lines.some((l) => l.key === lineSel) ? lineSel : (lines.find((l) => l.canManage && all.some((d) => d.kind === l.key)) ?? lines.find((l) => all.some((d) => d.kind === l.key)) ?? lines.find((l) => l.canManage) ?? lines[0])?.key ?? 'studio';
+  const manage = !!lines.find((l) => l.key === cur)?.canManage;
+  const list: any[] = all.filter((d) => (d.kind ?? 'studio') === cur);
   const wf = data?.workflow;
   const [order, setOrder] = useState<string[] | null>(null);
   useEffect(() => setOrder(null), [data]);
@@ -95,7 +101,7 @@ function Deliverables({ projectId }: { projectId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); },
     onError: (e: any, v) => { if (e?.code === 'BLOCKED_BY_DEPENDENCY' && manage) { if (confirm(`${e.message}\n\nOverride and continue anyway?`)) status.mutate({ ...v, force: true }); } else toast.error(e); },
   });
-  const add = useMutation({ mutationFn: () => api.post(`/projects/${projectId}/deliverables`, { name: adding.trim() }), onSuccess: () => { setAdding(''); qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e) => toast.error(e) });
+  const add = useMutation({ mutationFn: () => api.post(`/projects/${projectId}/deliverables`, { name: adding.trim(), kind: cur }), onSuccess: () => { setAdding(''); qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e) => toast.error(e) });
   const reorder = useMutation({ mutationFn: (ids: string[]) => api.put(`/projects/${projectId}/deliverables/order`, { ids }), onError: (e) => { toast.error(e); setOrder(null); } });
 
   const onListEnd = (e: DragEndEvent) => {
@@ -117,13 +123,20 @@ function Deliverables({ projectId }: { projectId: string }) {
 
   return (
     <>
+      {lines.length > 1 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">{lines.map((l) => {
+          const n = all.filter((d) => (d.kind ?? 'studio') === l.key);
+          return <button key={l.key} onClick={() => setLineSel(l.key)} className={cn('flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition', cur === l.key ? 'border-brand/40 bg-brand-soft text-brand-strong' : 'bg-surface hover:bg-surface-2')}>{l.label}<span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs tabular text-muted">{n.filter((d) => ['done', 'cancelled'].includes(d.statusCategory)).length}/{n.length}</span>{!l.canManage && <Lock className="h-3 w-3 text-muted" aria-label="View only" />}</button>;
+        })}</div>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="flex min-w-[14rem] flex-1 items-center gap-3"><Progress className="max-w-xs" value={list.length ? (done / list.length) * 100 : 0} tone="ok" /><span className="text-sm text-muted tabular">{done} / {list.length} done</span></div>
         <div className="inline-flex rounded-lg border bg-surface p-0.5"><Button size="sm" variant={view === 'list' ? 'soft' : 'ghost'} onClick={() => setView('list')}><List />List</Button><Button size="sm" variant={view === 'board' ? 'soft' : 'ghost'} onClick={() => setView('board')}><KanbanSquare />Board</Button></div>
+        {lines.some((l) => l.canManage) && <Button size="sm" variant="outline" onClick={() => setApplying(true)}><LayoutTemplate />Apply template</Button>}
       </div>
       {view === 'list' ? (
         <Card className="overflow-hidden">
-          {!ordered.length ? <EmptyState icon={ClipboardList} title="No deliverables yet" description="Break the project into the things you need to produce." /> : (
+          {!ordered.length ? <EmptyState icon={ClipboardList} title={`No ${lineLabel(cur).toLowerCase()} deliverables yet`} description={manage ? 'Add them below, or apply a template.' : `Only people who manage ${lineLabel(cur).toLowerCase()} deliverables can add them.`} /> : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onListEnd}>
               <SortableContext items={ordered.map((d) => d.id)} strategy={verticalListSortingStrategy}>
                 {ordered.map((d) => <Row key={d.id} d={d} workflow={wf} canDrag={manage} unread={!!unread.data?.[d.id]} onOpen={() => setSp({ d: d.id })} onStatus={(s) => status.mutate({ id: d.id, status: s })} />)}
@@ -139,6 +152,7 @@ function Deliverables({ projectId }: { projectId: string }) {
         </DndContext>
       )}
       <DeliverableSheet id={sel} projectId={projectId} workflow={wf} siblings={list} onClose={() => setSp({})} />
+      <ApplyTemplateModal projectId={projectId} open={applying} onClose={() => setApplying(false)} />
     </>
   );
 }
@@ -207,7 +221,9 @@ function ApplyTemplateModal({ projectId, open, onClose }: { projectId: string; o
   const qc = useQueryClient();
   const [tid, setTid] = useState('');
   const templates = useQuery({ queryKey: ['project-templates'], queryFn: () => api.get<any[]>('/project-setup/templates'), enabled: open });
-  const chosen = templates.data?.find((t) => idOf(t) === tid);
+  const { canManage } = useLines();
+  const usable = (templates.data ?? []).filter((t) => canManage(t.kind ?? 'studio'));
+  const chosen = usable.find((t) => idOf(t) === tid);
   const m = useMutation({
     mutationFn: () => api.post<{ added: number; skipped: number; tracker?: boolean }>(`/projects/${projectId}/apply-template/${tid}`),
     onSuccess: (r) => { toast.success(r.added ? `Added ${r.added} deliverable${r.added === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} already there)` : ''}${r.tracker ? ' and set up the tracker' : ''}` : r.tracker ? 'Tracker set up. Every deliverable was already in this project' : 'Nothing new to add - every item is already in this project'); qc.invalidateQueries({ queryKey: ['deliverables'] }); qc.invalidateQueries({ queryKey: ['project'] }); qc.invalidateQueries({ queryKey: ['tracker'] }); qc.invalidateQueries({ queryKey: ['projects'] }); setTid(''); onClose(); }, onError: (e) => toast.error(e),
@@ -216,9 +232,9 @@ function ApplyTemplateModal({ projectId, open, onClose }: { projectId: string; o
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Apply a template" description="Add a template's deliverables, with their dependencies, to this project. Items the project already has (same name) are left alone. If the template has a tracker and this project has none yet, the tracker is set up too."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!tid} onClick={() => m.mutate()}>Add deliverables</Button></>}>
       <div className="space-y-3">
-        <Field label="Template"><Select value={tid} onChange={setTid} options={(templates.data ?? []).map((t) => ({ value: idOf(t), label: t.name, hint: `${t.items.length} items` }))} placeholder={templates.isLoading ? 'Loading…' : 'Choose a template'} /></Field>
-        {chosen && <p className="rounded-xl bg-surface-2 p-3 text-sm text-muted">{chosen.description || 'No description.'} <b className="text-fg">{chosen.items.length} deliverables</b> will be considered.</p>}
-        {templates.data && !templates.data.length && <p className="text-sm text-muted">No templates yet. Install or create one under Workflows & templates.</p>}
+        <Field label="Template"><Select value={tid} onChange={setTid} options={usable.map((t) => ({ value: idOf(t), label: t.name, hint: `${lineLabel(t.kind)} · ${t.items.length} items` }))} placeholder={templates.isLoading ? 'Loading…' : 'Choose a template'} /></Field>
+        {chosen && <p className="rounded-xl bg-surface-2 p-3 text-sm text-muted">{chosen.description || 'No description.'} <b className="text-fg">{chosen.items.length} {lineLabel(chosen.kind).toLowerCase()} deliverables</b> will be considered.</p>}
+        {templates.data && !usable.length && <p className="text-sm text-muted">No templates for the lines you manage. Install or create one under Workflows & templates.</p>}
       </div>
     </Modal>
   );
@@ -228,7 +244,6 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const { can, hasModule } = useAuth();
   const [edit, setEdit] = useState(false);
-  const [applying, setApplying] = useState(false);
   const { data: p, isLoading, isError } = useQuery({ queryKey: ['project', id], queryFn: () => api.get(`/projects/${id}`) });
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-96" /></div>;
   if (isError || !p) return <EmptyState icon={AlertCircle} title="Project not found" action={<Button asChild variant="outline"><Link to="/projects">Back to projects</Link></Button>} />;
@@ -237,7 +252,7 @@ export default function ProjectDetail() {
       <PageHeader back={<Link to="/projects" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Projects</Link>}
         title={<span className="flex flex-wrap items-center gap-3">{p.name}<StatusBadge status={p.status} />{p.isHidden && <Badge>Archived</Badge>}</span>}
         description={[p.code, p.customer?.name, p.owner && `Owner ${p.owner.name}`, p.dueDate && `Due ${fmtDate(p.dueDate)}`].filter(Boolean).join(' · ')}
-        actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setApplying(true)}><LayoutTemplate />Apply template</Button>}{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
+        actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
       <Tabs defaultValue="deliverables">
         <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger><TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
         <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>
@@ -245,7 +260,6 @@ export default function ProjectDetail() {
         {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} budget={p.budget} /></TabsContent>}
       </Tabs>
       <EditProject p={p} open={edit} onClose={() => setEdit(false)} />
-      <ApplyTemplateModal projectId={id!} open={applying} onClose={() => setApplying(false)} />
     </>
   );
 }

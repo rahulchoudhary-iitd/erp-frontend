@@ -17,6 +17,7 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { ago, fmtDateTime, minutesLabel, money } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
+import { lineLabel, lineTone, useLines } from '@/lib/lines';
 import { useToast } from '@/lib/toast';
 
 export function StatusPill({ name, color }: { name: string; color?: string }) {
@@ -73,8 +74,10 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
   const toast = useToast();
   const qc = useQueryClient();
   const { options: people } = usePeople();
-  const manage = can('deliverables.manage');
   const { data: d, isLoading } = useQuery({ queryKey: ['deliverable', id], queryFn: () => api.get(`/deliverables/${id}`), enabled: !!id });
+  const { canManage } = useLines();
+  const manage = !!d && canManage(d.kind);
+  const furniture = d?.kind === 'furniture'; // material, bill of materials and labour only apply to furniture
   const boms = useQuery({ queryKey: ['boms'], queryFn: () => api.get<any[]>('/inventory/boms'), enabled: !!id && hasModule('inventory') && can('inventory.view', 'inventory.catalog', 'deliverables.manage', 'inventory.request') });
   const [f, setF] = useState<any>(null);
   const [del, setDel] = useState(false);
@@ -98,10 +101,11 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
             <div className="mb-3 flex flex-wrap items-center gap-3">
               <div className="w-48"><Select size="sm" value={d.status} onChange={(v) => setStatus.mutate({ status: v })} options={(workflow?.statuses ?? []).map((s: any) => ({ value: s.key, label: s.name }))} disabled={!manage && !can('deliverables.update')} /></div>
               {st && <StatusPill name={st.name} color={st.color} />}
+              <Badge tone={lineTone(d.kind) as any}>{lineLabel(d.kind)}</Badge>
               {d.isBlocked && <Badge tone="bad"><Lock className="h-3 w-3" />Blocked by {d.blockedBy.length}</Badge>}
               {d.isOverdue && <Badge tone="bad">Overdue</Badge>}
             </div>
-            <TabsList className="mb-3 bg-transparent p-0"><TabsTrigger value="details" className="data-[state=active]:shadow-none data-[state=active]:bg-brand-soft">Details</TabsTrigger><TabsTrigger value="discussion" className="data-[state=active]:shadow-none data-[state=active]:bg-brand-soft">Discussion</TabsTrigger><TabsTrigger value="cost" className="data-[state=active]:shadow-none data-[state=active]:bg-brand-soft">Time &amp; cost</TabsTrigger></TabsList>
+            <TabsList className="mb-3 bg-transparent p-0"><TabsTrigger value="details" className="data-[state=active]:shadow-none data-[state=active]:bg-brand-soft">Details</TabsTrigger><TabsTrigger value="discussion" className="data-[state=active]:shadow-none data-[state=active]:bg-brand-soft">Discussion</TabsTrigger>{furniture && <TabsTrigger value="cost" className="data-[state=active]:shadow-none data-[state=active]:bg-brand-soft">Time &amp; cost</TabsTrigger>}</TabsList>
           </div>
           <TabsContent value="details" className="mt-0 flex-1 space-y-5 overflow-y-auto p-5">
             {d.isBlocked && <div className="rounded-xl border border-bad/30 bg-bad-soft/40 p-3 text-sm"><p className="mb-1 font-medium text-bad">Waiting on</p><ul className="space-y-1">{d.dependencies.filter((x: any) => !['done', 'cancelled'].includes(x.statusCategory)).map((x: any) => <li key={x.id} className="flex items-center justify-between"><span>{x.name}</span><span className="text-xs text-muted">{x.statusName}</span></li>)}</ul></div>}
@@ -110,19 +114,19 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
             <div className="grid gap-4 sm:grid-cols-2"><Field label="Owner"><Combobox clearable disabled={!manage} value={f.ownerId} onChange={(v) => setF({ ...f, ownerId: v })} options={people} placeholder="Unassigned" /></Field><Field label="Collaborators"><MultiCombobox disabled={!manage} value={f.collaboratorIds} onChange={(v) => setF({ ...f, collaboratorIds: v })} options={people} placeholder="Add people" /></Field></div>
             <div className="grid gap-4 sm:grid-cols-2"><Field label="Start"><DatePicker clearable disabled={!manage} value={f.startDate} onChange={(v) => setF({ ...f, startDate: v })} /></Field><Field label="Due"><DatePicker clearable disabled={!manage} value={f.dueDate} onChange={(v) => setF({ ...f, dueDate: v })} /></Field></div>
             <Field label="Depends on" hint="Cannot start until all of these are done (or not required)."><MultiCombobox disabled={!manage} value={f.dependsOn} onChange={(v) => setF({ ...f, dependsOn: v })} options={siblings.filter((s) => s.id !== id).map((s) => ({ value: s.id, label: s.name, hint: s.statusName }))} placeholder="No dependencies" /></Field>
-            {hasModule('inventory') && boms.data && (
+            {furniture && hasModule('inventory') && boms.data && (
               <div className="grid gap-4 rounded-xl border bg-surface-2/40 p-4 sm:grid-cols-2"><Field label="Bill of materials"><Combobox clearable disabled={!manage} value={f.bomId} onChange={(v) => setF({ ...f, bomId: v })} options={boms.data.map((b) => ({ value: idOf(b), label: b.name }))} placeholder="None" /></Field><Field label="Quantity to build"><Input type="number" min="0" disabled={!manage || !f.bomId} value={f.bomQuantity} onChange={(e) => setF({ ...f, bomQuantity: e.target.value })} /></Field></div>
             )}
             {manage && <div className="border-t pt-4"><Button variant="ghost" className="text-bad" onClick={() => setDel(true)}><Trash2 />Delete deliverable</Button></div>}
           </TabsContent>
           <TabsContent value="discussion" className="mt-0 min-h-0 flex-1"><Discussion id={id!} onRead={() => qc.invalidateQueries({ queryKey: ['unread', projectId] })} /></TabsContent>
-          <TabsContent value="cost" className="mt-0 flex-1 space-y-5 overflow-y-auto p-5">
+          {furniture && <TabsContent value="cost" className="mt-0 flex-1 space-y-5 overflow-y-auto p-5">
             <div className="grid gap-3 sm:grid-cols-3">{[['Material', d.materialCost], ['Labour', d.laborCost], ['Total', d.totalCost]].map(([k, v]) => <div key={k as string} className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-muted">{k}</p><p className="mt-1 text-xl font-semibold tabular">{money(v as number)}</p></div>)}</div>
             <div className="flex items-center gap-3 rounded-xl border p-4 text-sm"><Clock className="h-5 w-5 text-muted" /><span>Tracked time <b className="ml-1 tabular">{minutesLabel(d.trackedMinutes ?? 0)}</b></span></div>
             {hasModule('costing') && can('reports.cost') && <Button asChild variant="outline"><Link to={`/reports?deliverable=${id}`}>Open full cost report</Link></Button>}
             {hasModule('inventory') && can('inventory.request') && <Button asChild variant="outline"><Link to={`/inventory/requests?new=1&deliverable=${id}`}>Request material</Link></Button>}
             <p className="text-xs text-muted">Last updated {fmtDateTime(d.updatedAt)}</p>
-          </TabsContent>
+          </TabsContent>}
         </Tabs>
       )}
       <Confirm open={del} onOpenChange={setDel} destructive title="Delete this deliverable?" description="Anything with cost or tracked time is archived instead, so the books stay correct." confirmLabel="Delete" onConfirm={async () => { try { await api.del(`/deliverables/${id}`); refresh(); onClose(); } catch (e) { toast.error(e); throw e; } }} />

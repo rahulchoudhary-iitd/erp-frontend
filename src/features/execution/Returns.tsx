@@ -1,17 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Undo2 } from 'lucide-react';
 import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Fact, Timeline } from '@/components/Timeline';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
-import { Modal } from '@/components/ui/dialog';
+import { Modal, Sheet } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, num } from '@/lib/format';
+import { fmtDate, fmtDateTime, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 
@@ -44,33 +46,64 @@ function VendorQty({ ret, onDone }: { ret: any; onDone: () => void }) {
   return <div className="flex items-center gap-1.5"><Input className="h-8 w-20" type="number" min="0" step="any" value={qty} onChange={(e) => setQty(e.target.value)} /><Button size="sm" loading={m.isPending} onClick={() => m.mutate()}>Vendor took</Button></div>;
 }
 
+function ReturnSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const { data: r } = useQuery({ queryKey: ['exec-return', id], queryFn: () => api.get(`/execution/returns/${id}`), enabled: !!id });
+  const dest = r?.returnedTo ?? (r?.status === 'approved_vendor' ? 'vendor' : r?.status === 'approved_store' ? 'store' : null);
+  return (
+    <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-xl" title={r ? `Return RT-${String(r.number).padStart(4, '0')}` : 'Return'} description={r ? `${num(r.finalQty ?? r.qty)} ${r.unit} ${r.itemName} from ${r.projectName}` : undefined}>
+      {r && (
+        <div className="space-y-6 p-5">
+          <StatusBadge status={r.status} />
+          <div className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2">
+            <Fact label="Raised by">{r.requestedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.createdAt)}</span></Fact>
+            <Fact label="From site">{r.projectName}</Fact>
+            <Fact label="Quantity returned">{num(r.qty)} {r.unit}{r.finalQty !== undefined && r.finalQty !== r.qty && <span className="block text-xs font-normal text-warn">Accepted: {num(r.finalQty)} {r.unit}</span>}</Fact>
+            <Fact label="Goes to">{dest === 'vendor' ? 'The vendor' : dest === 'store' ? 'The central store' : 'To be decided'}</Fact>
+            <Fact label={r.status === 'rejected' ? 'Rejected by' : 'Decided by'}>{r.decidedByName ? <>{r.decidedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.decidedAt)}</span></> : 'Awaiting decision'}</Fact>
+            <Fact label="Received by">{r.receivedByName ? <>{r.receivedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.receivedAt)}</span></> : 'Not received yet'}</Fact>
+            {r.cancelledByName && <Fact label="Cancelled by">{r.cancelledByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.cancelledAt)}</span></Fact>}
+            <Fact label="Reason">{r.reason || '—'}</Fact>
+          </div>
+          <p className="text-xs text-muted">Stock movements for this return are in <Link className="text-brand hover:underline" to="/execution/store">Central store → Transactions</Link> and on the site's Transactions tab.</p>
+          <section><p className="mb-3 text-sm font-semibold">History</p><Timeline items={r.history} /></section>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
 export default function ReturnsPage() {
   const { can, me } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
+  const [sp, setSp] = useSearchParams();
+  const [sel, setSelState] = useState<string | null>(sp.get('open'));
+  const setSel = (v: string | null) => { setSelState(v); if (!v && sp.has('open')) { sp.delete('open'); setSp(sp, { replace: true }); } };
   const { data, isLoading } = useQuery({ queryKey: ['exec-returns'], queryFn: () => api.get<any[]>('/execution/returns') });
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['exec-returns'] }); qc.invalidateQueries({ queryKey: ['exec-items'] }); qc.invalidateQueries({ queryKey: ['exec-sites'] }); };
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['exec-returns'] }); qc.invalidateQueries({ queryKey: ['exec-return'] }); qc.invalidateQueries({ queryKey: ['exec-txns'] }); qc.invalidateQueries({ queryKey: ['exec-items'] }); qc.invalidateQueries({ queryKey: ['exec-sites'] }); };
   const act = useMutation({ mutationFn: ({ id, a, body }: any) => api.post(`/execution/returns/${id}/${a}`, body), onSuccess: refresh, onError: (e) => toast.error(e) });
   return (
     <>
       <PageHeader title="Site returns" description="Surplus material coming back from sites." actions={can('execution.request') && <Button onClick={() => setCreating(true)}><Plus />New return</Button>} />
-      <DataTable loading={isLoading} data={data ?? []} empty={{ icon: Undo2, title: 'No returns' }}
+      <DataTable loading={isLoading} data={data ?? []} onRowClick={(r: any) => setSel(idOf(r))} empty={{ icon: Undo2, title: 'No returns' }}
         columns={[
           { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">RT-{String(getValue()).padStart(4, '0')}</span> },
           { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.itemName}</p><p className="text-xs text-muted">{r.projectName}{r.reason ? ` · ${r.reason}` : ''}</p></div> },
           { header: 'Qty', accessorKey: 'qty', cell: ({ row: { original: r } }: any) => <span className="tabular">{num(r.finalQty ?? r.qty)} {r.unit}</span> },
           { header: 'Goes to', accessorKey: 'status', enableSorting: false, cell: ({ row: { original: r } }: any) => <span className="text-muted">{r.status === 'approved_vendor' || r.returnedTo === 'vendor' ? 'Vendor' : ['approved_store', 'received'].includes(r.status) ? 'Store' : '—'}</span> },
-          { header: 'Raised', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue(), 'd MMM')}</span> },
+          { header: 'Raised by', accessorKey: 'requestedByName', cell: ({ row: { original: r } }: any) => <div><p>{r.requestedByName ?? '—'}</p><p className="text-xs text-muted">{fmtDate(r.createdAt, 'd MMM')}</p></div> },
+          { header: 'Decided / received by', accessorKey: 'decidedByName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div className="text-sm">{r.decidedByName ? <p>{r.decidedByName}</p> : <p className="text-muted">—</p>}{r.receivedByName && <p className="text-xs text-muted">received: {r.receivedByName}</p>}</div> },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
           { id: 'a', header: '', enableSorting: false, cell: ({ row: { original: r } }: any) => (
-            <div className="flex justify-end gap-1.5">
+            <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
               {r.status === 'created' && can('execution.allocate') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'approve', body: { toVendor: true } })}>To vendor</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve', body: { toVendor: false } })}>To store</Button></>}
               {r.status === 'created' && r.requestedBy === me?.user.id && <Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button>}
               {r.status === 'approved_store' && can('execution.store') && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive', body: {} })}>Received at store</Button>}
               {r.status === 'approved_vendor' && can('execution.procure') && <VendorQty ret={r} onDone={refresh} />}
             </div>) },
         ] as any} />
+      <ReturnSheet id={sel} onClose={() => setSel(null)} />
       <NewReturn open={creating} onClose={() => setCreating(false)} />
     </>
   );

@@ -6,19 +6,29 @@ import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { Modal, Sheet } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { PageHeader, Skeleton } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { num } from '@/lib/format';
 import { usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
+import { TxnTable } from './shared';
 
 function StockSheet({ site, onClose }: { site: any | null; onClose: () => void }) {
   const { data } = useQuery({ queryKey: ['exec-site-stock', site?.projectId], queryFn: () => api.get<any[]>(`/execution/sites/${site.projectId}/stock`), enabled: !!site });
   return (
-    <Sheet open={!!site} onOpenChange={(o) => !o && onClose()} width="max-w-md" title={site?.name ?? 'Site'} description="Material currently on site">
-      {!data ? <div className="p-5"><Skeleton className="h-32" /></div> : !data.length ? <p className="p-5 text-sm text-muted">Nothing on site yet.</p> : (
-        <ul className="divide-y p-2">{data.map((i) => <li key={i.itemId} className="flex items-center justify-between px-3 py-3 text-sm"><span className="font-medium">{i.name}</span><span className="tabular">{num(i.qty)} <span className="text-muted">{i.unit}</span></span></li>)}</ul>
+    <Sheet open={!!site} onOpenChange={(o) => !o && onClose()} width="max-w-4xl" title={site?.name ?? 'Site'} description={site ? `Supervisor: ${site.supervisor?.name ?? 'unassigned'} · Project manager: ${site.manager?.name ?? 'unassigned'}` : undefined}>
+      {site && (
+        <Tabs defaultValue="stock" className="p-5">
+          <TabsList><TabsTrigger value="stock">On site now</TabsTrigger><TabsTrigger value="txns">Transactions</TabsTrigger></TabsList>
+          <TabsContent value="stock">
+            {!data ? <Skeleton className="h-32" /> : !data.length ? <p className="py-4 text-sm text-muted">Nothing on site yet.</p> : (
+              <ul className="divide-y">{data.map((i) => <li key={i.itemId} className="flex items-center justify-between px-1 py-3 text-sm"><span className="font-medium">{i.name}</span><span className="tabular">{num(i.qty)} <span className="text-muted">{i.unit}</span></span></li>)}</ul>
+            )}
+          </TabsContent>
+          <TabsContent value="txns"><TxnTable scope="site" projectId={site.projectId} /></TabsContent>
+        </Tabs>
       )}
     </Sheet>
   );

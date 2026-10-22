@@ -16,7 +16,7 @@ import { num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { cn } from '@/lib/cn';
-import { type ExecItem, useExecItems, useExecVendors } from './shared';
+import { type ExecItem, TxnTable, useExecItems, useExecVendors } from './shared';
 
 function ItemModal({ item, onClose }: { item: Partial<ExecItem> | null; onClose: () => void }) {
   const toast = useToast();
@@ -111,7 +111,7 @@ export default function StorePage() {
     <>
       <PageHeader title="Central store" description="Quantities held in the main store. Sites draw from here." actions={can('execution.catalog') && <><Button variant="outline" onClick={() => setImporting(true)}><Upload />Import</Button><Button onClick={() => setEdit({})}><Plus />New item</Button></>} />
       <Tabs defaultValue="items">
-        <TabsList><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="vendors">Vendors</TabsTrigger></TabsList>
+        <TabsList><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="txns">Transactions</TabsTrigger><TabsTrigger value="vendors">Vendors</TabsTrigger></TabsList>
         <TabsContent value="items">
           <div className="mb-4 grid gap-4 sm:grid-cols-3"><Stat label="Items" value={data?.filter((i) => i.active).length ?? '–'} icon={Warehouse} /><Stat label="Running low" value={lowCount} tone={lowCount ? 'warn' : 'ok'} onClick={() => setLow(true)} hint="Click to filter" /></div>
           <div className="mb-3 flex flex-wrap items-center gap-3"><div className="w-64"><Input placeholder="Search items…" value={q} onChange={(e) => setQ(e.target.value)} /></div><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={low} onChange={(e) => setLow(e.target.checked)} />Low only</label></div>
@@ -123,6 +123,7 @@ export default function StorePage() {
               { id: 'a', header: '', enableSorting: false, cell: ({ row: { original: i } }: any) => <div className="flex justify-end gap-1">{can('execution.store') && <Button size="sm" variant="ghost" onClick={() => setAdjust(i)}><Scale />Count</Button>}{can('execution.catalog') && <Button size="sm" variant="ghost" onClick={() => setEdit(i)}>Edit</Button>}</div> },
             ] as any} />
         </TabsContent>
+        <TabsContent value="txns"><TxnTable scope="store" /></TabsContent>
         <TabsContent value="vendors"><VendorsTab /></TabsContent>
       </Tabs>
       {edit && <ItemModal key={edit.id ?? 'new'} item={edit} onClose={() => setEdit(null)} />}

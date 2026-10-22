@@ -12,9 +12,10 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Avatar, PageHeader, Progress, Skeleton } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
+import { Fact, Timeline } from '@/components/Timeline';
 import { api, fileUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, num } from '@/lib/format';
+import { fmtDate, fmtDateTime, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { channelLabel, ExecItemPicker, LINE_LABEL, REQ_LABEL, reqNo, useExecItems, useExecVendors } from './shared';
@@ -170,6 +171,16 @@ export function ExecRequestDetail() {
   return (
     <>
       <PageHeader back={<Link to="/execution/requests" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Site requests</Link>} title={<span className="flex items-center gap-3">{reqNo(r.number)}<StatusBadge status={r.status} label={REQ_LABEL[r.status]} /></span>} description={`${r.projectName} · raised by ${r.requestedByName}`} />
+      <Card className="mb-5 grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+        <Fact label="Site"><Link className="text-brand hover:underline" to="/execution">{r.projectName}</Link></Fact>
+        <Fact label="Raised by">{r.requestedByName}</Fact>
+        <Fact label="Raised on">{fmtDateTime(r.createdAt)}</Fact>
+        <Fact label="Last activity">{fmtDateTime(r.history?.[r.history.length - 1]?.at ?? r.updatedAt)}</Fact>
+        <Fact label="Site supervisor">{r.supervisorName ?? 'Unassigned'}</Fact>
+        <Fact label="Project manager">{r.managerName ?? 'Unassigned'}</Fact>
+        <Fact label="Lines">{r.lines.filter((l: any) => l.status === 'received').length} received · {r.lines.filter((l: any) => l.status === 'approved').length} in progress · {r.lines.filter((l: any) => ['rejected', 'cancelled'].includes(l.status)).length} closed without supply · {r.lines.filter((l: any) => l.status === 'created').length} awaiting</Fact>
+        <Fact label="Quantity asked">{r.lines.map((l: any) => `${num(l.qty)} ${l.unit}`).join(', ')}</Fact>
+      </Card>
       <div className="space-y-4">{r.lines.map((l: any) => {
         const fs = l.fulfilments.filter((f: any) => f.status !== 'cancelled');
         return (
@@ -181,17 +192,23 @@ export function ExecRequestDetail() {
               {l.status === 'created' && mine && <Button size="sm" variant="ghost" onClick={() => act.mutate({ path: `/execution/requests/${id}/lines/${l.id}/cancel` })}>Cancel</Button>}
               {l.status === 'approved' && mine && <Button size="sm" onClick={() => setReceiving(l.id)}><PackageCheck />Receive</Button>}
             </div>
-            {l.rejectionReason && <p className="px-5 py-3 text-sm text-bad">{l.rejectionReason}</p>}
+            {(l.processedByName || l.cancelledByName) && <p className="border-b px-5 py-2 text-xs text-muted">{l.status === 'cancelled' && l.cancelledByName ? `Cancelled by ${l.cancelledByName} · ${fmtDateTime(l.cancelledAt)}` : `${l.status === 'rejected' ? 'Rejected' : 'Allocated'} by ${l.processedByName} · ${fmtDateTime(l.processedAt)}`}</p>}
+            {l.rejectionReason && <p className="px-5 py-3 text-sm text-bad">Reason: {l.rejectionReason}</p>}
             {!!fs.length && <ul className="divide-y">{fs.map((f: any) => (
               <li key={f.id} className="grid items-center gap-3 px-5 py-3 text-sm sm:grid-cols-[1fr_10rem_auto]">
                 <div><p className="font-medium">{channelLabel(f)}</p><p className="text-xs text-muted">{f.kind === 'purchase' && l.allocation?.vendorName ? `${l.allocation.vendorName} · ` : ''}{num(f.qty)} {f.unit}</p></div>
                 <div><Progress value={(f.received / f.qty) * 100} /><p className="mt-1 text-xs text-muted tabular">{num(f.received)} / {num(f.qty)} received</p></div>
                 <div className="flex justify-end">{f.status === 'created' && canDispatch.has(f.id) ? <Button size="sm" variant="outline" onClick={() => act.mutate({ path: `/execution/dispatches/${f.id}/dispatch` })}><Truck />Dispatch</Button> : <StatusBadge status={f.status} />}</div>
+                {(f.dispatchedByName || f.receipts?.length > 0) && <div className="space-y-0.5 text-xs text-muted sm:col-span-3">
+                  {f.dispatchedByName && <p>Dispatched by <b className="font-medium text-fg">{f.dispatchedByName}</b> · {fmtDateTime(f.dispatchedAt)}</p>}
+                  {f.receipts?.map((rc: any, i: number) => <p key={i}>Received {num(rc.qty)} {f.unit}{rc.byName ? <> by <b className="font-medium text-fg">{rc.byName}</b></> : null} · {fmtDateTime(rc.at)}</p>)}
+                </div>}
               </li>
             ))}</ul>}
           </Card>
         );
       })}</div>
+      <Card className="mt-5 p-5"><p className="mb-4 text-sm font-semibold">History</p><Timeline items={r.history} /></Card>
       {allocating && live && <AllocateModal req={r} line={live} onClose={() => setAllocating(null)} />}
       {receiving && <ReceiveModal req={r} line={r.lines.find((l: any) => l.id === receiving)} onClose={() => setReceiving(null)} />}
     </>

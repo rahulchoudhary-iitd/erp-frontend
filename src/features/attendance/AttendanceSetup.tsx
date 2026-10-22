@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, Cpu, FileUp, Fingerprint, MapPin, MinusCircle, Pencil, Plus, Radio, Trash2, Wifi, WifiOff } from 'lucide-react';
+import { Clock, Cpu, Download, FileUp, Fingerprint, MapPin, MinusCircle, Pencil, Plus, Radio, Trash2, Wifi, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,9 @@ import { Checkbox, EmptyState, PageHeader, Switch } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { readTable, toObjects } from '@/lib/csv';
+import { addDays } from 'date-fns';
+import { toYmd } from '@/lib/format';
+import { downloadCsv, readTable, toObjects } from '@/lib/csv';
 import { ago, fmtDate, hm12 } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
@@ -199,7 +201,8 @@ function ImportPunches() {
   return (
     <Card><CardHeader title="Import punches" description="Upload a CSV or Excel file exported from a device or another system." />
       <CardBody className="space-y-4">
-        <p className="text-sm text-muted">Columns: <b>Identifier</b> (biometric ID, employee code or e-mail) and <b>Date-time</b> (<code>YYYY-MM-DD HH:mm</code>). A header row is expected.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">Columns: <b>Identifier</b> (biometric ID, employee code or e-mail) and <b>Date-time</b> (<code>YYYY-MM-DD HH:mm</code>). A header row is expected.</p>
+          <Button variant="outline" size="sm" onClick={() => { const d = (n: number) => toYmd(addDays(new Date(), -n)); downloadCsv('attendance-punches-demo.csv', [['Identifier', 'Date-time'], ['101', `${d(2)} 09:02`], ['101', `${d(2)} 18:11`], ['102', `${d(2)} 09:41`], ['102', `${d(2)} 18:30`], ['asha@yourcompany.com', `${d(1)} 08:58`], ['asha@yourcompany.com', `${d(1)} 17:45`], ['EMP-007', `${d(1)} 09:15`], ['EMP-007', `${d(1)} 18:05`]]); }}><Download />Download demo file</Button></div>
         <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-8 text-center transition-colors hover:border-brand hover:bg-brand-soft/30"><FileUp className="h-8 w-8 text-muted" /><span className="text-sm font-medium">{name || 'Choose a .csv or .xlsx file'}</span>
           <input type="file" hidden accept=".csv,.xlsx" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; try { const objs = toObjects(await readTable(file), { identifier: ['id', 'pin', 'user', 'employee', 'employeecode', 'email', 'biometricid'], datetime: ['time', 'timestamp', 'date', 'punchtime', 'datetime'] }); setRows(objs.filter((o) => o.identifier && o.datetime) as any); setName(`${file.name} · ${objs.length} rows`); setRes(null); } catch (er) { toast.error(er); } }} /></label>
         {rows.length > 0 && <div className="flex items-center justify-between rounded-lg bg-surface-2 p-3 text-sm"><span>{rows.length} punches ready to import</span><Button loading={imp.isPending} onClick={() => imp.mutate()}>Import</Button></div>}

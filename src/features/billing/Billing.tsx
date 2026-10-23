@@ -23,6 +23,14 @@ import { useToast } from '@/lib/toast';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Same rule as the server: wastage on cost, overhead on cost + wastage, profit on cost + wastage + overhead. */
+const priceFromCost = (cost: number, w: number, o: number, p: number) => {
+  const wastage = r2((cost * w) / 100);
+  const overhead = r2(((cost + wastage) * o) / 100);
+  const profit = r2(((cost + wastage + overhead) * p) / 100);
+  return { cost: r2(cost), wastage, overhead, profit, price: r2(cost + wastage + overhead + profit) };
+};
+
 // ----------------------------------------------------------------------------- list
 export default function BillingPage() {
   const nav = useNavigate();
@@ -74,15 +82,25 @@ export function InvoiceEditor() {
   const manageable: LineKey[] = (lineList.data?.lines ?? []).filter((l: any) => l.canManage).map((l: any) => l.key);
   useEffect(() => { if (!id && manageable.length && !manageable.includes(kind)) setKind(manageable[0]); }, [lineList.data]); // eslint-disable-line
   const existing = useQuery({ queryKey: ['invoice', id], queryFn: () => api.get(`/billing/invoices/${id}`), enabled: !!id });
-  const [f, setF] = useState<any>({ projectId: sp.get('project') ?? '', customerName: '', customerContact: '', customerGstin: '', customerAddress: '', taxTreatment: 'intra_state', taxRatePercent: me?.enterprise?.settings.defaultTaxPercent ?? 18, dueDate: '', notes: '', lines: [{ description: '', hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: '' }] });
-  useEffect(() => { const i = existing.data; if (i) setKind(i.kind ?? 'studio'); if (i) setF({ projectId: i.projectId, customerName: i.customerName, customerContact: i.customerContact ?? '', customerGstin: i.customerGstin ?? '', customerAddress: i.customerAddress ?? '', taxTreatment: i.taxTreatment, taxRatePercent: i.taxRatePercent, dueDate: i.dueDate ?? '', notes: i.notes ?? '', lines: i.lines.map((l: any) => ({ description: l.description, hsn: l.hsn ?? '', qty: String(l.qty), unitPrice: String(l.unitPrice), taxPercent: l.taxPercent ?? '', deliverableId: l.deliverableId ?? '' })) }); }, [existing.data]);
+  const [f, setF] = useState<any>({ projectId: sp.get('project') ?? '', customerName: '', customerContact: '', customerGstin: '', customerAddress: '', taxTreatment: 'intra_state', taxRatePercent: me?.enterprise?.settings.defaultTaxPercent ?? 18, dueDate: '', notes: '', wastagePercent: '0', overheadPercent: '0', profitPercent: '0', lines: [{ description: '', hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: '' }] });
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  useEffect(() => { const i = existing.data; if (i) setKind(i.kind ?? 'studio'); if (i) setF({ projectId: i.projectId, customerName: i.customerName, customerContact: i.customerContact ?? '', customerGstin: i.customerGstin ?? '', customerAddress: i.customerAddress ?? '', taxTreatment: i.taxTreatment, taxRatePercent: i.taxRatePercent, dueDate: i.dueDate ?? '', notes: i.notes ?? '', wastagePercent: String(i.wastagePercent ?? 0), overheadPercent: String(i.overheadPercent ?? 0), profitPercent: String(i.profitPercent ?? 0), lines: i.lines.map((l: any) => ({ description: l.description, hsn: l.hsn ?? '', qty: String(l.qty), unitPrice: String(l.unitPrice), taxPercent: l.taxPercent ?? '', deliverableId: l.deliverableId ?? '', fromCost: !!l.fromCost, costBase: l.costBase ?? 0 })) }); }, [existing.data]);
   const billable = useQuery({ queryKey: ['billable', f.projectId, kind], queryFn: () => api.get(`/billing/billable/${f.projectId}`, { kind }), enabled: !!f.projectId });
-  useEffect(() => { const p = billable.data?.project; if (p && !id && !f.customerName && p.customer) setF((x: any) => ({ ...x, customerName: p.customer })); }, [billable.data]); // eslint-disable-line
+  useEffect(() => { const p = billable.data?.project; if (p && !id && !f.customerName && p.customer) setF((x: any) => ({ ...x, customerName: String(p.customer), customerContact: x.customerContact || p.customerContact || '' })); }, [billable.data]); // eslint-disable-line
+  const pct = { w: +f.wastagePercent || 0, o: +f.overheadPercent || 0, p: +f.profitPercent || 0 };
+  const priced = (l: any) => (l.fromCost ? priceFromCost(+l.costBase || 0, pct.w, pct.o, pct.p) : null);
+  const rate = (l: any) => { const pr = priced(l); return pr ? pr.price : +l.unitPrice || 0; };
+  const costTotal = f.lines.reduce((a: number, l: any) => a + (l.fromCost ? (+l.costBase || 0) * (+l.qty || 0) : 0), 0);
+  const addPicked = () => {
+    const add = (billable.data?.deliverables ?? []).filter((d: any) => picked.has(d.id) && !f.lines.some((l: any) => l.deliverableId === d.id)).map((d: any) => ({ description: d.name, hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: d.id, fromCost: true, costBase: d.totalCost ?? 0 }));
+    setF({ ...f, lines: [...f.lines.filter((l: any) => l.description || l.deliverableId), ...add] });
+    setPicked(new Set());
+  };
   const set = (i: number, p: any) => setF({ ...f, lines: f.lines.map((l: any, j: number) => (j === i ? { ...l, ...p } : l)) });
-  const sub = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * (+l.unitPrice || 0), 0);
-  const tax = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * (+l.unitPrice || 0) * ((l.taxPercent === '' ? +f.taxRatePercent : +l.taxPercent) / 100), 0);
-  const valid = f.projectId && f.customerName && f.lines.some((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '');
-  const body = () => ({ ...(id ? {} : { projectId: f.projectId, kind }), customerName: f.customerName, customerContact: f.customerContact || undefined, customerGstin: f.customerGstin || undefined, customerAddress: f.customerAddress || undefined, taxTreatment: f.taxTreatment, taxRatePercent: +f.taxRatePercent, dueDate: f.dueDate || undefined, notes: f.notes || undefined, lines: f.lines.filter((l: any) => l.description && +l.qty > 0 && l.unitPrice !== '').map((l: any) => ({ description: l.description, hsn: l.hsn || undefined, qty: +l.qty, unitPrice: +l.unitPrice, taxPercent: l.taxPercent === '' ? undefined : +l.taxPercent, deliverableId: l.deliverableId || undefined })) });
+  const sub = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * rate(l), 0);
+  const tax = f.lines.reduce((s: number, l: any) => s + (+l.qty || 0) * rate(l) * ((l.taxPercent === '' ? +f.taxRatePercent : +l.taxPercent) / 100), 0);
+  const valid = f.projectId && f.customerName && f.lines.some((l: any) => l.description && +l.qty > 0 && (l.fromCost || l.unitPrice !== ''));
+  const body = () => ({ ...(id ? {} : { projectId: f.projectId, kind }), customerName: f.customerName, customerContact: f.customerContact || undefined, customerGstin: f.customerGstin || undefined, customerAddress: f.customerAddress || undefined, taxTreatment: f.taxTreatment, taxRatePercent: +f.taxRatePercent, wastagePercent: pct.w, overheadPercent: pct.o, profitPercent: pct.p, dueDate: f.dueDate || undefined, notes: f.notes || undefined, lines: f.lines.filter((l: any) => l.description && +l.qty > 0 && (l.fromCost || l.unitPrice !== '')).map((l: any) => ({ description: l.description, hsn: l.hsn || undefined, qty: +l.qty, unitPrice: l.fromCost ? rate(l) : +l.unitPrice, fromCost: l.fromCost ? true : undefined, taxPercent: l.taxPercent === '' ? undefined : +l.taxPercent, deliverableId: l.deliverableId || undefined })) });
   const save = useMutation({ mutationFn: () => (id ? api.patch(`/billing/invoices/${id}`, body()) : api.post('/billing/invoices', body())), onSuccess: (r: any) => { toast.success('Draft saved'); qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['invoice'] }); nav(`/billing/${idOf(r)}`); }, onError: (e) => toast.error(e) });
   return (
     <>
@@ -98,13 +116,22 @@ export function InvoiceEditor() {
             <Field label="Contact"><Input value={f.customerContact} onChange={(e) => setF({ ...f, customerContact: e.target.value })} /></Field>
             <Field label="Address"><Input value={f.customerAddress} onChange={(e) => setF({ ...f, customerAddress: e.target.value })} /></Field>
           </Card>
+          {f.projectId && (
+            <Card className="p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">Pick deliverables from this project</p><p className="text-xs text-muted">Showing {lineLabel(kind).toLowerCase()} deliverables. Their booked cost becomes the base of the price.</p></div><Button size="sm" disabled={!picked.size} onClick={addPicked}><Plus />Add {picked.size || ''} selected</Button></div>
+              {billable.isLoading ? <Skeleton className="h-20" /> : !billable.data?.deliverables.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">This project has no {lineLabel(kind).toLowerCase()} deliverables yet.</p> : (
+                <div className="overflow-hidden rounded-xl border"><table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="w-10 px-3 py-2"><input type="checkbox" aria-label="Select all" checked={billable.data.deliverables.every((d: any) => picked.has(d.id) || f.lines.some((l: any) => l.deliverableId === d.id))} onChange={(e) => setPicked(e.target.checked ? new Set(billable.data.deliverables.filter((d: any) => !f.lines.some((l: any) => l.deliverableId === d.id)).map((d: any) => d.id)) : new Set())} /></th><th className="px-3 py-2">Deliverable</th><th className="px-3 py-2 text-right">Material</th><th className="px-3 py-2 text-right">Labour</th><th className="px-3 py-2 text-right">Cost</th><th className="px-3 py-2 text-right">Billed so far</th></tr></thead>
+                  <tbody className="divide-y">{billable.data.deliverables.map((d: any) => { const on = f.lines.some((l: any) => l.deliverableId === d.id); return (
+                    <tr key={d.id} className={on ? 'opacity-50' : ''}><td className="px-3 py-2"><input type="checkbox" disabled={on} checked={on || picked.has(d.id)} onChange={() => { const n = new Set(picked); n.has(d.id) ? n.delete(d.id) : n.add(d.id); setPicked(n); }} /></td><td className="px-3 py-2 font-medium">{d.name}{on && <span className="ml-2 text-xs font-normal text-muted">on this invoice</span>}</td><td className="px-3 py-2 text-right tabular text-muted">{money(d.materialCost)}</td><td className="px-3 py-2 text-right tabular text-muted">{money(d.laborCost)}</td><td className="px-3 py-2 text-right tabular font-medium">{money(d.totalCost)}</td><td className="px-3 py-2 text-right tabular text-muted">{d.invoicedAmount ? money(d.invoicedAmount) : '—'}</td></tr>); })}</tbody></table></div>
+              )}
+            </Card>
+          )}
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between"><p className="font-semibold">Line items</p><div className="flex gap-2">
-              {billable.data?.deliverables.length ? <div className="w-56"><Select placeholder="Add from deliverable…" value="" onChange={(v) => { const d = billable.data.deliverables.find((x: any) => x.id === v); if (d) setF({ ...f, lines: [...f.lines.filter((l: any) => l.description), { description: d.name, hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: d.id }] }); }} options={billable.data.deliverables.map((d: any) => ({ value: d.id, label: d.name, hint: `cost ${money(d.totalCost)}` }))} /></div> : null}
               <Button size="sm" variant="outline" onClick={() => setF({ ...f, lines: [...f.lines, { description: '', hsn: '', qty: '1', unitPrice: '', taxPercent: '', deliverableId: '' }] })}><Plus />Line</Button></div></div>
             <div className="space-y-2">{f.lines.map((l: any, i: number) => (
-              <div key={i} className="grid grid-cols-[minmax(0,1fr)_5rem_5rem_6rem_4.5rem_auto] items-center gap-2">
-                <Input placeholder="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} /><Input placeholder="HSN" value={l.hsn} onChange={(e) => set(i, { hsn: e.target.value })} /><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /><Input type="number" min="0" step="any" placeholder="Rate" value={l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} /><Input type="number" min="0" step="any" placeholder={`${f.taxRatePercent}%`} value={l.taxPercent} onChange={(e) => set(i, { taxPercent: e.target.value })} />
+              <div key={i} className={`grid grid-cols-[minmax(0,1fr)_5rem_5rem_6rem_4.5rem_auto] items-center gap-2 ${l.fromCost ? 'pb-4' : ''}`}>
+                <Input placeholder="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} /><Input placeholder="HSN" value={l.hsn} onChange={(e) => set(i, { hsn: e.target.value })} /><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /><div className="relative"><Input type="number" min="0" step="any" placeholder="Rate" disabled={!!l.fromCost} value={l.fromCost ? String(rate(l)) : l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} />{l.fromCost && <button type="button" title="Cost-based price. Click to type your own price instead." className="absolute -bottom-4 left-0 whitespace-nowrap text-[10px] text-brand hover:underline" onClick={() => set(i, { fromCost: false, unitPrice: String(rate(l)) })}>from cost · edit price</button>}</div><Input type="number" min="0" step="any" placeholder={`${f.taxRatePercent}%`} value={l.taxPercent} onChange={(e) => set(i, { taxPercent: e.target.value })} />
                 <Button size="icon-sm" variant="ghost" className="text-bad" disabled={f.lines.length === 1} onClick={() => setF({ ...f, lines: f.lines.filter((_: any, j: number) => j !== i) })}><Trash2 /></Button></div>
             ))}</div>
             <p className="mt-2 text-xs text-muted">Tax % per line is optional; blank uses the invoice rate.</p>
@@ -114,6 +141,16 @@ export function InvoiceEditor() {
         <Card className="h-fit space-y-4 p-5">
           <Field label="Tax treatment"><Select value={f.taxTreatment} onChange={(v) => setF({ ...f, taxTreatment: v })} options={[{ value: 'intra_state', label: 'Within state (CGST + SGST)' }, { value: 'inter_state', label: 'Between states (IGST)' }]} /></Field>
           <Field label="Default tax %"><Input type="number" min="0" max="100" step="any" value={f.taxRatePercent} onChange={(e) => setF({ ...f, taxRatePercent: e.target.value })} /></Field>
+          <div className="space-y-3 border-t pt-4">
+            <div><p className="text-sm font-semibold">Price from cost</p><p className="text-xs text-muted">Applied to every line picked from a deliverable: wastage on the cost, overhead on cost + wastage, profit on that.</p></div>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="Wastage %"><Input type="number" min="0" step="any" value={f.wastagePercent} onChange={(e) => setF({ ...f, wastagePercent: e.target.value })} /></Field>
+              <Field label="Overhead %"><Input type="number" min="0" step="any" value={f.overheadPercent} onChange={(e) => setF({ ...f, overheadPercent: e.target.value })} /></Field>
+              <Field label="Profit %"><Input type="number" min="0" step="any" value={f.profitPercent} onChange={(e) => setF({ ...f, profitPercent: e.target.value })} /></Field>
+            </div>
+            {costTotal > 0 && (() => { const t = f.lines.reduce((a: any, l: any) => { const pr = priced(l); const q = +l.qty || 0; return pr ? { cost: a.cost + pr.cost * q, w: a.w + pr.wastage * q, o: a.o + pr.overhead * q, p: a.p + pr.profit * q } : a; }, { cost: 0, w: 0, o: 0, p: 0 }); return (
+              <dl className="space-y-1 rounded-lg bg-surface-2 p-3 text-xs">{[['Cost of selected work', t.cost], ['+ Wastage', t.w], ['+ Overhead', t.o], ['+ Profit', t.p]].map(([k, v]) => <div key={k as string} className="flex justify-between"><dt className="text-muted">{k}</dt><dd className="tabular">{money(r2(v as number))}</dd></div>)}<div className="flex justify-between border-t pt-1 font-semibold"><dt>Selling price</dt><dd className="tabular">{money(r2(t.cost + t.w + t.o + t.p))}</dd></div></dl>); })()}
+          </div>
           <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt className="text-muted">Subtotal</dt><dd className="tabular">{money(r2(sub))}</dd></div><div className="flex justify-between"><dt className="text-muted">Tax</dt><dd className="tabular">{money(r2(tax))}</dd></div><div className="flex justify-between border-t pt-2 text-base font-semibold"><dt>Total</dt><dd className="tabular">{money(r2(sub + tax))}</dd></div></dl>
         </Card>
       </div>
@@ -171,6 +208,11 @@ export function InvoiceView() {
             <Fact label="Balance due">{money(bal)}</Fact>
           </div>
         </Card>
+        {i.lines.some((l: any) => l.fromCost) && (
+          <Card className="overflow-hidden"><div className="border-b px-4 py-3"><p className="text-sm font-semibold">How the price was built</p><p className="text-xs text-muted">Booked cost per unit, plus wastage {i.wastagePercent}%, overhead {i.overheadPercent}% and profit {i.profitPercent}%. Not shown on the printed invoice.</p></div>
+            <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5 text-right">Cost</th><th className="px-4 py-2.5 text-right">Wastage</th><th className="px-4 py-2.5 text-right">Overhead</th><th className="px-4 py-2.5 text-right">Profit</th><th className="px-4 py-2.5 text-right">Price / unit</th></tr></thead>
+              <tbody className="divide-y">{i.lines.filter((l: any) => l.fromCost).map((l: any, k: number) => <tr key={k}><td className="px-4 py-2.5 font-medium">{l.description}</td><td className="px-4 py-2.5 text-right tabular">{money(l.costBase)}</td><td className="px-4 py-2.5 text-right tabular text-muted">{money(l.wastageAmount)}</td><td className="px-4 py-2.5 text-right tabular text-muted">{money(l.overheadAmount)}</td><td className="px-4 py-2.5 text-right tabular text-ok">{money(l.profitAmount)}</td><td className="px-4 py-2.5 text-right tabular font-semibold">{money(l.unitPrice)}</td></tr>)}</tbody></table></Card>
+        )}
         {!!i.payments.length && (
           <Card className="overflow-hidden"><table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Paid on</th><th className="px-4 py-2.5">Method</th><th className="px-4 py-2.5">Reference</th><th className="px-4 py-2.5">Recorded by</th><th className="px-4 py-2.5 text-right">Amount</th></tr></thead>
             <tbody className="divide-y">{i.payments.map((x: any, k: number) => <tr key={k}><td className="px-4 py-2.5">{fmtDate(x.paidOn)}</td><td className="px-4 py-2.5">{titleCase(x.method)}</td><td className="px-4 py-2.5 text-muted">{x.reference ?? '—'}{x.notes ? ` · ${x.notes}` : ''}</td><td className="px-4 py-2.5 text-muted">{x.recordedByName ?? '—'}<span className="block text-xs">{fmtDateTime(x.recordedAt)}</span></td><td className="px-4 py-2.5 text-right tabular font-medium">{money(x.amount)}</td></tr>)}</tbody></table></Card>

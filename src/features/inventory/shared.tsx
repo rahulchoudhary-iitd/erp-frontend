@@ -15,4 +15,4 @@ export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find
   return <Combobox value={value} onChange={(v) => onChange(v, items.find((i) => i.id === v))} options={opts} onSearch={setS} loading={isFetching} placeholder={placeholder} emptyText="No matching items" />;
 }
 
-export const REQ_STATUS_LABEL: Record<string, string> = { pending: 'Pending', approved: 'Approved', awaiting_purchase: 'Awaiting purchase', partially_provided: 'Partly provided', fully_provided: 'Provided', partially_received: 'Partly received', fully_received: 'Received', cancelled: 'Cancelled', rejected: 'Rejected' };
+export const REQ_STATUS_LABEL: Record<string, string> = { pending: 'Pending', approved: 'Approved', awaiting_purchase: 'Awaiting purchase', partially_provided: 'Partly provided', fully_provided: 'Provided', partially_received: 'Partly received', fully_received: 'Received', closed: 'Closed', cancelled: 'Cancelled', rejected: 'Rejected' };

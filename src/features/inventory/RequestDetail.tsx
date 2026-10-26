@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, PackageCheck, ShoppingCart, Truck, X } from 'lucide-react';
+import { Ban, Check, PackageCheck, ShoppingCart, Truck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -19,11 +19,44 @@ import { REQ_STATUS_LABEL } from './shared';
 
 type Action = { kind: 'provide' | 'purchase'; line: any } | null;
 
+/** approved less what was closed as not needed - what the line still has to deliver in total */
+const target = (l: any) => (l.approvedQty ?? 0) - (l.closedQty ?? 0);
+/** approved balance that is neither issued nor out for purchase: what "close balance" closes */
+const closable = (l: any) => Math.max(0, target(l) - l.providedQty - (l.directQty ?? 0) - (l.purchaseRequestedQty ?? 0));
+
+/** Close the approved balance that is no longer needed, for one line or every line. Stock and cost are not touched. */
+function CloseBalanceModal({ req, scope, onClose }: { req: any; scope: any | 'all' | null; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [reason, setReason] = useState('');
+  useEffect(() => { if (scope) setReason(''); }, [scope]);
+  const lines: any[] = !scope ? [] : scope === 'all' ? req.lines : [scope];
+  const toClose = lines.filter((l) => closable(l) > 1e-9);
+  const onOrder = lines.filter((l) => (l.purchaseRequestedQty ?? 0) > 0 && l.status !== 'cancelled');
+  const m = useMutation({
+    mutationFn: () => api.post(scope === 'all' ? `/inventory/requests/${req.id}/close-balance` : `/inventory/requests/${req.id}/lines/${scope.id}/close-balance`, { reason: reason.trim() || undefined }),
+    onSuccess: () => { toast.success('Balance closed', 'The store no longer owes this quantity.'); qc.invalidateQueries({ queryKey: ['mreq'] }); onClose(); },
+    onError: (e) => toast.error(e),
+  });
+  return (
+    <Modal open={!!scope} onOpenChange={(o) => !o && onClose()} title="Close the balance not needed" description="The store stops owing this quantity. Nothing is taken out of stock and the deliverable's cost does not change."
+      footer={<><Button variant="ghost" onClick={onClose}>Back</Button><Button loading={m.isPending} disabled={!toClose.length} onClick={() => m.mutate()}><Ban />Close balance</Button></>}>
+      <div className="space-y-4 text-sm">
+        {toClose.length ? <ul className="divide-y rounded-lg border">{toClose.map((l) => (
+          <li key={l.id} className="flex justify-between gap-3 px-3 py-2"><span className="font-medium">{l.itemName}</span><span className="tabular">{num(closable(l))} {l.unit} <span className="text-muted">of {num(target(l))} approved · {num(l.providedQty)} issued</span></span></li>
+        ))}</ul> : <p className="text-muted">There is no balance left to close.</p>}
+        {!!onOrder.length && <p className="rounded-lg bg-warn-soft p-3 text-warn">On a purchase request, so it stays open: {onOrder.map((l) => `${num(l.purchaseRequestedQty)} ${l.unit} of ${l.itemName}`).join(', ')}. Ask procurement to cancel that purchase line if it is not needed - then close it here.</p>}
+        <Field label="Reason"><Textarea rows={2} value={reason} placeholder="e.g. design changed, enough material on the floor" onChange={(e) => setReason(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
 function LineActionModal({ req, action, onClose }: { req: any; action: Action; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const line = action?.line;
-  const remaining = line ? Math.max(0, (line.approvedQty ?? 0) - line.providedQty) : 0;
+  const remaining = line ? Math.max(0, target(line) - line.providedQty) : 0;
   const [f, setF] = useState<any>({ qty: '' });
   useEffect(() => { if (action) setF({ qty: String(remaining) }); }, [action]); // eslint-disable-line
   const m = useMutation({
@@ -54,6 +87,7 @@ export default function RequestDetail() {
   const [qtys, setQtys] = useState<Record<string, string>>({});
   const [action, setAction] = useState<Action>(null);
   const [rejecting, setRejecting] = useState(false);
+  const [closing, setClosing] = useState<any | 'all' | null>(null);
   const [reason, setReason] = useState('');
   useEffect(() => { if (r) setQtys(Object.fromEntries(r.lines.map((l: any) => [l.id, String(l.approvedQty ?? l.requestedQty)]))); }, [r]);
   const done = { onSuccess: () => { qc.invalidateQueries({ queryKey: ['mreq'] }); }, onError: (e: any) => toast.error(e) };
@@ -64,14 +98,16 @@ export default function RequestDetail() {
   if (isLoading || !r) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-64" /></div>;
   const pending = r.status === 'pending';
   const isMine = r.requestedBy === me?.user.id;
+  const canClose = r.status === 'approved' && (isMine || can('inventory.issue'));
+  const closableLines = r.lines.filter((l: any) => closable(l) > 1e-9);
   return (
     <>
       <PageHeader back={<Link to="/inventory/requests" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Requests</Link>} title={<span className="flex items-center gap-3">Request #{r.number}<StatusBadge status={r.status} label={REQ_STATUS_LABEL[r.status]} /></span>}
         description={<>By {r.requestedByName} · {fmtDateTime(r.createdAt)}{r.projectId && <> · <Link className="text-brand hover:underline" to={`/projects/${r.projectId}`}>{r.deliverableName ?? r.projectName}</Link></>}</>}
-        actions={pending && <>
+        actions={pending ? <>
           {isMine && <Button variant="outline" loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel request</Button>}
           {can('inventory.approve') && <><Button variant="outline" className="text-bad" onClick={() => setRejecting(true)}><X />Reject</Button><Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button></>}
-        </>} />
+        </> : canClose && closableLines.length > 1 && <Button variant="outline" onClick={() => setClosing('all')}><Ban />Close all balances</Button>} />
       <Card className="mb-5 p-5">
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
           <Fact label="For">{r.deliverableId ? <Link className="text-brand hover:underline" to={`/projects/${r.projectId}?d=${r.deliverableId}`}>{r.deliverableName}</Link> : r.deliverableName ?? r.projectName}{r.deliverableName && r.projectName && <span className="block text-xs font-normal text-muted">{r.projectName}</span>}</Fact>
@@ -80,7 +116,7 @@ export default function RequestDetail() {
           <Fact label={r.status === 'rejected' ? 'Rejected by' : r.status === 'cancelled' ? 'Cancelled by' : 'Approved by'}>{r.status === 'cancelled' ? (r.cancelledByName ? <span>{r.cancelledByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.cancelledAt)}</span></span> : '—') : r.decidedByName ? <span>{r.decidedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.decidedAt)}</span></span> : <span className="font-normal text-muted">Awaiting decision</span>}</Fact>
           <Fact label="Items">{r.lines.length}</Fact>
           <Fact label="Issued value">{money(r.movements.filter((m: any) => m.type === 'issue').reduce((a: number, m: any) => a + m.qty * m.unitCost, 0))}</Fact>
-          <Fact label="Fully received">{r.lines.filter((l: any) => l.status === 'fully_received').length} of {r.lines.filter((l: any) => l.status !== 'cancelled').length} lines</Fact>
+          <Fact label="Fully received">{r.lines.filter((l: any) => l.status === 'fully_received').length} of {r.lines.filter((l: any) => !['cancelled', 'closed'].includes(l.status)).length} lines</Fact>
           <Fact label="Last activity">{r.history?.length ? fmtDateTime(r.history[r.history.length - 1].at) : fmtDateTime(r.updatedAt)}</Fact>
         </div>
         {r.rejectionReason && <p className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Rejected:</b> {r.rejectionReason}</p>}
@@ -90,19 +126,19 @@ export default function RequestDetail() {
         <table className="w-full text-sm">
           <thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5 text-right">Requested</th><th className="px-4 py-2.5 text-right">Approved</th><th className="px-4 py-2.5 text-right">Provided</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
           <tbody className="divide-y">{r.lines.map((l: any) => {
-            const remaining = (l.approvedQty ?? 0) - l.providedQty;
+            const remaining = target(l) - l.providedQty;
             return (
               <tr key={l.id}>
                 <td className="px-4 py-3 font-medium">{l.itemName}<span className="ml-1 text-xs font-normal text-muted">{l.unit}</span></td>
                 <td className="px-4 py-3 text-right tabular">{num(l.requestedQty)}</td>
-                <td className="px-4 py-3 text-right tabular">{pending && can('inventory.approve') ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /> : l.approvedQty === null ? '—' : num(l.approvedQty)}</td>
+                <td className="px-4 py-3 text-right tabular">{pending && can('inventory.approve') ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /> : l.approvedQty === null ? '—' : <>{num(l.approvedQty)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={l.closedReason ? `Not needed: ${l.closedReason}` : 'Not needed'}>{num(l.closedQty)} closed</span>}</>}</td>
                 <td className="px-4 py-3 text-right tabular">{num(l.providedQty)}</td>
                 <td className="px-4 py-3 text-right tabular">{num(l.receivedQty)}</td>
                 <td className="px-4 py-3"><StatusBadge status={l.status} label={REQ_STATUS_LABEL[l.status]} />{l.purchaseRequestedQty > 0 && <Badge className="ml-1" tone="warn">{num(l.purchaseRequestedQty)} on order</Badge>}</td>
                 <td className="px-4 py-3"><div className="flex justify-end gap-1.5">{r.status === 'approved' && remaining > 1e-9 && <>
                   {can('inventory.issue') && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'provide', line: l })}><Truck />Provide</Button>}
                   {can('procurement.request') && <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'purchase', line: l })}><ShoppingCart />Purchase</Button>}
-                </>}</div></td>
+                </>}{canClose && closable(l) > 1e-9 && <Button size="sm" variant="ghost" onClick={() => setClosing(l)} title="The rest of this line is no longer needed"><Ban />Close balance</Button>}</div></td>
               </tr>
             );
           })}</tbody>
@@ -121,6 +157,7 @@ export default function RequestDetail() {
       <Card className="mt-5 p-5"><p className="mb-4 text-sm font-semibold">History</p><Timeline items={r.history} /></Card>
       {r.deliverableId && (can('inventory.view') || isMine) && <Card className="mt-5 p-5"><p className="mb-3 text-sm font-semibold">Stock transactions for this deliverable</p><TransactionsTable deliverableId={r.deliverableId} compact limit={10} /></Card>}
       <LineActionModal req={r} action={action} onClose={() => setAction(null)} />
+      <CloseBalanceModal req={r} scope={closing} onClose={() => setClosing(null)} />
       <Modal open={rejecting} onOpenChange={setRejecting} title="Reject request" footer={<><Button variant="ghost" onClick={() => setRejecting(false)}>Back</Button><Button variant="destructive" loading={reject.isPending} onClick={() => reject.mutate()}>Reject</Button></>}>
         <Field label="Reason"><Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       </Modal>

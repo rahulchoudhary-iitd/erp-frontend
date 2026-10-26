@@ -14,7 +14,7 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { idOf } from '@/lib/queries';
 import { LineChips } from '@/components/LineChips';
-import { lineLabel, lineTone, useLines, type LineKey } from '@/lib/lines';
+import { lineLabel, lineTone, noLinesMessage, useLines, type LineKey } from '@/lib/lines';
 import { useToast } from '@/lib/toast';
 import TrackerEditor, { type TrackerData } from './Tracker';
 
@@ -82,7 +82,7 @@ function TemplateEditor({ t, onClose }: { t: any | null; onClose: () => void }) 
 function TrackerTemplates() {
   const toast = useToast();
   const qc = useQueryClient();
-  const { enabled } = useLines();
+  const { enabled, anyOn } = useLines();
   const [kind, setKind] = useState<LineKey>(enabled[0]?.key ?? 'studio');
   const all = useQuery({ queryKey: ['tracker-templates'], queryFn: () => api.get<any[]>('/project-setup/tracker-templates') });
   const data = (all.data ?? []).filter((t) => (t.kind ?? 'studio') === kind);
@@ -95,6 +95,7 @@ function TrackerTemplates() {
   const [del, setDel] = useState<any | null>(null);
   useEffect(() => { if (edit) { setName(edit.name ?? ''); setV({ statusOptions: edit.statusOptions ?? [], stages: edit.stages ?? [] }); } }, [edit]);
   const save = useMutation({ mutationFn: () => (edit.id ?? edit._id ? api.put(`/project-setup/tracker-templates/${idOf(edit)}`, { name, kind, ...v }) : api.post('/project-setup/tracker-templates', { name, kind, ...v })), onSuccess: () => { qc.invalidateQueries({ queryKey: ['tracker-templates'] }); setEdit(null); }, onError: (e) => toast.error(e) });
+  if (!enabled.length) return <Card><EmptyState icon={ClipboardList} {...noLinesMessage(anyOn)} /></Card>;
   return (
     <>
       <div className="mb-4"><LineChips lines={enabled.map((l) => l.key)} value={kind} onChange={setKind} /></div>
@@ -118,7 +119,7 @@ export default function ProjectSetup() {
   const library = useQuery({ queryKey: ['template-library'], queryFn: () => api.get<any[]>('/project-setup/template-library') });
   const install = useMutation({ mutationFn: (key: string) => api.post(`/project-setup/template-library/${key}/install`), onSuccess: () => { toast.success('Template installed'); qc.invalidateQueries({ queryKey: ['project-templates'] }); }, onError: (e) => toast.error(e) });
   const installed = new Set((tpls.data ?? []).map((t) => t.name));
-  const { enabled } = useLines();
+  const { enabled, anyOn } = useLines();
   const [tkind, setTkind] = useState<LineKey>(enabled[0]?.key ?? 'studio');
   const lineTpls = (tpls.data ?? []).filter((t) => (t.kind ?? 'studio') === tkind);
   const [wf, setWf] = useState<any | null>(null);
@@ -138,6 +139,7 @@ export default function ProjectSetup() {
           ))}</div>
         </TabsContent>
         <TabsContent value="templates">
+          {!enabled.length ? <Card><EmptyState icon={Workflow} {...noLinesMessage(anyOn)} /></Card> : <>
           <div className="mb-4"><LineChips lines={enabled.map((l) => l.key)} value={tkind} onChange={setTkind} /></div>
           <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
             {library.data?.filter((l) => l.kind === tkind && !installed.has(l.name)).map((l) => <Button key={l.key} variant="outline" title={l.description} loading={install.isPending && install.variables === l.key} onClick={() => install.mutate(l.key)}><Plus />Install “{l.name}” ({l.itemCount})</Button>)}
@@ -147,6 +149,7 @@ export default function ProjectSetup() {
               <Card key={idOf(t)} className="p-5"><div className="flex items-start justify-between"><div><h3 className="flex items-center gap-2 font-semibold">{t.name}<Badge tone={lineTone(t.kind) as any}>{lineLabel(t.kind)}</Badge></h3>{t.description && <p className="mt-0.5 text-sm text-muted">{t.description}</p>}</div><div className="flex gap-1"><Button variant="ghost" size="icon-sm" onClick={() => setTp(t)}><Pencil /></Button><Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => setDelT(t)}><Trash2 /></Button></div></div><p className="mt-3 text-xs text-muted">{t.items.length} deliverables · {t.items.filter((i: any) => i.dependsOn.length).length} with dependencies</p></Card>
             ))}</div>
           )}
+          </>}
         </TabsContent>
         <TabsContent value="trackers"><TrackerTemplates /></TabsContent>
       </Tabs>

@@ -22,7 +22,7 @@ import { cn } from '@/lib/cn';
 import { fmtDate, money } from '@/lib/format';
 import { useLocalState } from '@/lib/hooks';
 import { LineChips } from '@/components/LineChips';
-import { lineLabel, useLines, type LineKey } from '@/lib/lines';
+import { lineLabel, noLinesMessage, useLines, type LineKey } from '@/lib/lines';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import DeliverableSheet from './DeliverableSheet';
@@ -88,6 +88,7 @@ function Deliverables({ projectId }: { projectId: string }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const all: any[] = data?.deliverables ?? [];
   const lines: Array<{ key: string; label: string; canManage: boolean }> = data?.lines ?? [];
+  const { anyOn } = useLines();
   // open on the line the person works in: first one they manage that has items, else any with items, else the first
   const cur = lineSel && lines.some((l) => l.key === lineSel) ? lineSel : (lines.find((l) => l.canManage && all.some((d) => d.kind === l.key)) ?? lines.find((l) => all.some((d) => d.kind === l.key)) ?? lines.find((l) => l.canManage) ?? lines[0])?.key ?? 'studio';
   const manage = !!lines.find((l) => l.key === cur)?.canManage;
@@ -137,7 +138,7 @@ function Deliverables({ projectId }: { projectId: string }) {
       </div>
       {view === 'list' ? (
         <Card className="overflow-hidden">
-          {!ordered.length ? <EmptyState icon={ClipboardList} title={`No ${lineLabel(cur).toLowerCase()} deliverables yet`} description={manage ? 'Add them below, or apply a template.' : `Only people who manage ${lineLabel(cur).toLowerCase()} deliverables can add them.`} /> : (
+          {!lines.length ? <EmptyState icon={ClipboardList} {...noLinesMessage(anyOn)} /> : !ordered.length ? <EmptyState icon={ClipboardList} title={`No ${lineLabel(cur).toLowerCase()} deliverables yet`} description={manage ? 'Add them below, or apply a template.' : `Only people who manage ${lineLabel(cur).toLowerCase()} deliverables can add them.`} /> : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onListEnd}>
               <SortableContext items={ordered.map((d) => d.id)} strategy={verticalListSortingStrategy}>
                 {ordered.map((d) => <Row key={d.id} d={d} workflow={wf} canDrag={manage} unread={!!unread.data?.[d.id]} onOpen={() => setSp({ d: d.id })} onStatus={(s) => status.mutate({ id: d.id, status: s })} />)}
@@ -162,16 +163,17 @@ function TrackerTab({ projectId }: { projectId: string }) {
   const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const { enabled, canManage } = useLines();
+  const { enabled, canManage, anyOn } = useLines();
   const [kind, setKind] = useState<LineKey>(enabled[0]?.key ?? 'studio');
   const edit = can('projects.manage', 'deliverables.update') || canManage(kind);
-  const { data, isLoading } = useQuery({ queryKey: ['tracker', projectId, kind], queryFn: () => api.get<TrackerData>(`/projects/${projectId}/tracker?kind=${kind}`) });
-  const tpls = useQuery({ queryKey: ['tracker-templates', kind], queryFn: () => api.get<any[]>(`/project-setup/tracker-templates?kind=${kind}`) });
+  const { data, isLoading } = useQuery({ queryKey: ['tracker', projectId, kind], queryFn: () => api.get<TrackerData>(`/projects/${projectId}/tracker?kind=${kind}`), enabled: !!enabled.length });
+  const tpls = useQuery({ queryKey: ['tracker-templates', kind], queryFn: () => api.get<any[]>(`/project-setup/tracker-templates?kind=${kind}`), enabled: !!enabled.length });
   const [v, setV] = useState<TrackerData | null>(null);
   useEffect(() => { if (data) setV({ statusOptions: data.statusOptions ?? [], stages: data.stages ?? [] }); }, [data]);
   const save = useMutation({ mutationFn: () => api.put(`/projects/${projectId}/tracker`, { ...v, kind }), onSuccess: () => { toast.success('Tracker saved'); qc.invalidateQueries({ queryKey: ['tracker', projectId] }); }, onError: (e) => toast.error(e) });
   const apply = useMutation({ mutationFn: (id: string) => api.post(`/projects/${projectId}/tracker/apply/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['tracker', projectId] }), onError: (e) => toast.error(e) });
   const chips = <LineChips lines={enabled.map((l) => l.key)} value={kind} onChange={(k) => { setV(null); setKind(k); }} locked={(k) => !canManage(k) && !can('projects.manage', 'deliverables.update')} />;
+  if (!enabled.length) return <Card><EmptyState icon={ClipboardList} {...noLinesMessage(anyOn)} /></Card>;
   if (isLoading || !v) return <div className="space-y-5">{chips}<Skeleton className="h-64" /></div>;
   const empty = !v.stages.length;
   return (

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 
-const APP = (import.meta.env.VITE_APP_NAME as string | undefined) || 'Plinth';
+const APP = (import.meta.env.VITE_APP_NAME as string | undefined) || 'Spine Infratech';
 const CONTACT = (import.meta.env.VITE_CONTACT_EMAIL as string | undefined) || '';
 
 const FEATURES = [

@@ -18,7 +18,7 @@ import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/mi
 
 function Brand({ collapsed }: { collapsed?: boolean }) {
   const { me } = useAuth();
-  const name = me?.enterprise?.name ?? 'Plinth';
+  const name = me?.enterprise?.name ?? 'Spine Infratech';
   return (
     <Link to="/" className="flex h-14 items-center gap-3 px-4">
       {me?.enterprise?.branding.logoUrl ? <img src={logoSrc(me.enterprise.branding.logoUrl)} alt="" className="h-8 w-8 rounded-lg object-cover" /> : (
@@ -135,8 +135,8 @@ export function AppShell() {
   // the browser tab shows the signed-in enterprise; sign-in pages and the platform admin keep the product name
   const entName = me?.enterprise?.name;
   useEffect(() => {
-    document.title = entName || 'Plinth';
-    return () => { document.title = 'Plinth'; };
+    document.title = entName || 'Spine Infratech';
+    return () => { document.title = 'Spine Infratech'; };
   }, [entName]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };

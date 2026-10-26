@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, FileText, Plus, Trash2, Undo2 } from 'lucide-react';
+import { Ban, Check, FileText, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -21,6 +21,10 @@ import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from '@/features/inventory/shared';
 
+/** what a purchase request line still has to buy: quantity less what was closed as not needed */
+const need = (l: any) => l.quantity - (l.closedQty ?? 0);
+const PO_STATUS_LABEL: Record<string, string> = { pending_approval: 'Pending approval', approved: 'Approved', partially_received: 'Partly received', fully_received: 'Fully received', closed: 'Closed', cancelled: 'Cancelled' };
+
 const useVendors = () => useQuery({ queryKey: ['vendors'], queryFn: () => api.get<any[]>('/procurement/vendors', { includeInactive: true }) });
 
 // ----------------------------------------------------------------------------- purchase request sheet (quotes & allocation)
@@ -35,7 +39,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['pr'] }); qc.invalidateQueries({ queryKey: ['prs'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); };
   const fail = (e: any) => toast.error(e);
   const addQuote = useMutation({ mutationFn: () => api.post(`/procurement/requests/${id}/lines/${quoting.id}/quotes`, { vendorId: q.vendorId, unitPrice: +q.unitPrice, quantityOffered: +q.quantityOffered, leadTimeDays: q.leadTimeDays === '' ? undefined : +q.leadTimeDays, validUntil: q.validUntil || undefined, notes: q.notes || undefined }), onSuccess: () => { toast.success('Quote added'); setQuoting(null); refresh(); }, onError: fail });
-  const allocate = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.post(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}/allocate`, { qty: Math.min(a.quote.quantityOffered, a.line.quantity - a.line.allocatedQty) }), onSuccess: refresh, onError: fail });
+  const allocate = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.post(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}/allocate`, { qty: Math.min(a.quote.quantityOffered, need(a.line) - a.line.allocatedQty) }), onSuccess: refresh, onError: fail });
   const unallocate = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.del(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}/allocation`), onSuccess: refresh, onError: fail });
   const cancelQuote = useMutation({ mutationFn: (a: { line: any; quote: any }) => api.del(`/procurement/requests/${id}/lines/${a.line.id}/quotes/${a.quote.id}`), onSuccess: refresh, onError: fail });
   const cancelLine = useMutation({ mutationFn: (lineId: string) => api.del(`/procurement/requests/${id}/lines/${lineId}`), onSuccess: refresh, onError: fail });
@@ -60,7 +64,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
             return (
               <Card key={l.id} className="overflow-hidden">
                 <div className="flex items-center gap-3 border-b bg-surface-2 px-4 py-3">
-                  <div className="min-w-0 flex-1"><p className="font-medium">{l.itemName}</p><p className="text-xs text-muted">{num(l.quantity)} {l.unit} · allocated {num(l.allocatedQty)} · received {num(l.receivedQty)}{l.originNumber ? ` · from request #${l.originNumber}` : ''}{l.deliverToName ? ` · to ${l.deliverToName}` : ''}</p></div>
+                  <div className="min-w-0 flex-1"><p className="font-medium">{l.itemName}</p><p className="text-xs text-muted">{num(l.quantity)} {l.unit} · allocated {num(l.allocatedQty)} · received {num(l.receivedQty)}{l.closedQty > 0 ? ` · ${num(l.closedQty)} not needed` : ''}{l.originNumber ? ` · from request #${l.originNumber}` : ''}{l.deliverToName ? ` · to ${l.deliverToName}` : ''}</p></div>
                   <StatusBadge status={l.status} />
                   {can('procurement.quote') && l.status !== 'cancelled' && <Button size="sm" variant="outline" onClick={() => { setQuoting(l); setQ({ vendorId: '', unitPrice: '', quantityOffered: String(l.quantity), leadTimeDays: '', validUntil: '', notes: '' }); }}><Plus />Quote</Button>}
                   {can('procurement.request', 'procurement.allocate') && l.status === 'open' && !l.allocatedQty && <Button size="icon-sm" variant="ghost" className="text-bad" onClick={() => cancelLine.mutate(l.id)}><Trash2 /></Button>}
@@ -74,7 +78,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
                         <p className="tabular font-semibold">{money(x.unitPrice)}<span className="text-xs font-normal text-muted"> /{l.unit}</span></p>
                         {x.cancelled ? <Badge>Withdrawn</Badge> : a?.status === 'locked' ? <Badge tone="info">On PO · {num(a.qty)}</Badge> : a?.status === 'approved' ? <>
                           <Badge tone="ok">Allocated {num(a.qty)}</Badge>{can('procurement.allocate') && <Button size="sm" variant="ghost" onClick={() => unallocate.mutate({ line: l, quote: x })}><Undo2 />Undo</Button>}</>
-                          : <>{can('procurement.allocate') && l.allocatedQty < l.quantity && <Button size="sm" onClick={() => allocate.mutate({ line: l, quote: x })}><Check />Allocate</Button>}{can('procurement.quote') && <Button size="icon-sm" variant="ghost" className="text-bad" onClick={() => cancelQuote.mutate({ line: l, quote: x })}><Trash2 /></Button>}</>}
+                          : <>{can('procurement.allocate') && l.allocatedQty < need(l) - 1e-9 && <Button size="sm" onClick={() => allocate.mutate({ line: l, quote: x })}><Check />Allocate</Button>}{can('procurement.quote') && <Button size="icon-sm" variant="ghost" className="text-bad" onClick={() => cancelQuote.mutate({ line: l, quote: x })}><Trash2 /></Button>}</>}
                       </li>
                     );
                   })}</ul>
@@ -181,16 +185,16 @@ function OrdersTab() {
   const { data, isLoading } = useQuery({ queryKey: ['pos', status, page], queryFn: () => api.get('/procurement/orders', { status: status || undefined, page, limit: 30 }), placeholderData: (p) => p });
   return (
     <div className="space-y-3">
-      <div className="flex justify-between gap-3"><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending_approval', 'approved', 'partially_received', 'fully_received', 'cancelled'].map((s) => ({ value: s, label: s.replace('_', ' ') }))} /></div>{can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}</div>
+      <div className="flex justify-between gap-3"><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={Object.entries(PO_STATUS_LABEL).map(([value, label]) => ({ value, label }))} /></div>{can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}</div>
       <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/procurement/orders/${r.id}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No purchase orders' }}
         columns={[
           { header: 'PO', accessorKey: 'poNumber', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },
           { header: 'Vendor', accessorKey: 'vendorName' },
-          { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
+          { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} label={PO_STATUS_LABEL[getValue()]} /> },
           { header: 'Created by', accessorKey: 'createdByName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div className="text-sm"><p>{r.createdByName ?? '—'}</p><p className="text-xs text-muted">{fmtDateTime(r.createdAt)}</p></div> },
           { header: 'Approved by', accessorKey: 'approvedByName', enableSorting: false, cell: ({ row: { original: r } }: any) => r.approvedByName ? <div className="text-sm"><p>{r.approvedByName}</p><p className="text-xs text-muted">{fmtDateTime(r.approvedAt)}</p></div> : <span className="text-muted">{r.status === 'cancelled' ? `Cancelled${r.cancelledByName ? ` by ${r.cancelledByName}` : ''}` : '—'}</span> },
           { header: 'Expected', accessorKey: 'expectedDate', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
-          { header: 'Received', id: 'rcv', enableSorting: false, cell: ({ row: { original: r } }: any) => { const q = r.lines.reduce((a: number, l: any) => a + l.qty, 0); const g = r.lines.reduce((a: number, l: any) => a + l.receivedQty, 0); return <span className="tabular text-muted">{q ? Math.round((g / q) * 100) : 0}%</span>; } },
+          { header: 'Received', id: 'rcv', enableSorting: false, cell: ({ row: { original: r } }: any) => { const q = r.lines.reduce((a: number, l: any) => a + l.qty - (l.closedQty ?? 0), 0); const g = r.lines.reduce((a: number, l: any) => a + l.receivedQty, 0); return <span className="tabular text-muted">{q ? Math.round((g / q) * 100) : 0}%</span>; } },
           { header: 'Total', accessorKey: 'totalAmount', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular font-medium">{money(getValue())}</span> },
         ] as any} />
       <NewPo open={creating} onClose={() => setCreating(false)} />
@@ -238,25 +242,35 @@ export function PoDetail() {
   const { data: po } = useQuery({ queryKey: ['po', id], queryFn: () => api.get(`/procurement/orders/${id}`) });
   const [recv, setRecv] = useState<Record<string, string> | null>(null);
   const [invoiceNo, setInvoiceNo] = useState('');
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['po'] }); qc.invalidateQueries({ queryKey: ['pos'] }); };
+  const [closing, setClosing] = useState<any | null>(null);
+  const [closeMode, setCloseMode] = useState<'reorder' | 'not_needed'>('reorder');
+  const [closeReason, setCloseReason] = useState('');
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['po'] }); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['pr'] }); qc.invalidateQueries({ queryKey: ['mreq'] }); };
+  const closeLine = useMutation({
+    mutationFn: () => api.post(`/procurement/orders/${id}/lines/${closing.id}/close`, { mode: closeMode, reason: closeReason.trim() || undefined }),
+    onSuccess: () => { toast.success('Line closed', closeMode === 'reorder' ? 'The quantity is open on the purchase request to order again.' : 'The quantity is no longer being bought.'); setClosing(null); refresh(); },
+    onError: (e) => toast.error(e),
+  });
   const approve = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/approve`), onSuccess: () => { toast.success('Approved'); refresh(); }, onError: (e) => toast.error(e) });
   const cancel = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/cancel`, {}), onSuccess: refresh, onError: (e) => toast.error(e) });
   const receive = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/receive`, { invoiceNo: invoiceNo || undefined, lines: Object.entries(recv!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }), onSuccess: () => { toast.success('Goods received into stock'); setRecv(null); refresh(); }, onError: (e) => toast.error(e) });
   if (!po) return <Skeleton className="h-96" />;
   const open = po.status === 'approved' || po.status === 'partially_received';
+  const canCloseLines = open && can('procurement.approve', 'procurement.order');
+  const closedValue = po.lines.reduce((a: number, l: any) => a + (l.closedQty ?? 0) * l.unitPrice, 0);
   const v = po.vendorSnapshot ?? {}; const e = po.enterpriseSnapshot ?? {};
   return (
     <>
-      <div className="print:hidden"><PageHeader back={<Link to="/procurement" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Purchasing</Link>} title={<span className="flex items-center gap-3">{po.poNumber}<StatusBadge status={po.status} /></span>}
+      <div className="print:hidden"><PageHeader back={<Link to="/procurement" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Purchasing</Link>} title={<span className="flex items-center gap-3">{po.poNumber}<StatusBadge status={po.status} label={PO_STATUS_LABEL[po.status]} /></span>}
         actions={<><Button variant="outline" onClick={() => window.print()}><FileText />Print</Button>
           {po.status === 'pending_approval' && can('procurement.approve') && <Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button>}
           {['pending_approval', 'approved'].includes(po.status) && can('procurement.approve', 'procurement.order') && <Button variant="outline" className="text-bad" onClick={() => cancel.mutate()}>Cancel PO</Button>}
-          {open && can('procurement.receive') && !recv && <Button onClick={() => setRecv(Object.fromEntries(po.lines.map((l: any) => [l.id, String(Math.max(0, l.qty - l.receivedQty))])))}>Receive goods</Button>}</>} /></div>
+          {open && can('procurement.receive') && !recv && <Button onClick={() => setRecv(Object.fromEntries(po.lines.map((l: any) => [l.id, String(l.pending)])))}>Receive goods</Button>}</>} /></div>
       <Card className="mx-auto max-w-4xl p-8 print:border-0 print:shadow-none">
         <div className="flex justify-between"><div><p className="text-xl font-semibold">{e.name}</p><p className="whitespace-pre-line text-sm text-muted">{e.address}</p></div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">PURCHASE ORDER</p><p className="text-sm text-muted">{po.poNumber} · {fmtDate(po.createdAt)}</p></div></div>
         <div className="mt-6 grid gap-6 sm:grid-cols-2"><div><p className="text-xs font-semibold uppercase text-muted">Vendor</p><p className="font-medium">{v.name}</p><p className="whitespace-pre-line text-sm text-muted">{v.address}</p>{v.gstNumber && <p className="text-sm text-muted">GST {v.gstNumber}</p>}</div><div><p className="text-xs font-semibold uppercase text-muted">Deliver to</p><p className="font-medium">{po.deliverToName}</p>{po.expectedDate && <p className="text-sm text-muted">Expected {fmtDate(po.expectedDate)}</p>}</div></div>
         <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Item</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th><th className="py-2 text-right">Amount</th>{recv && <th className="py-2 text-right print:hidden">Receive now</th>}<th className="py-2 text-right print:hidden">Received</th></tr></thead>
-          <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden"><Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /></td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.receivedQty)}</td></tr>)}</tbody>
+          <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden">{l.pending > 0 ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /> : <span className="text-xs text-muted">{l.status === 'closed' ? 'Closed' : 'Done'}</span>}</td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.receivedQty)}</td></tr>)}</tbody>
           <tfoot><tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr></tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
@@ -271,20 +285,40 @@ export function PoDetail() {
             <Fact label="Expected by">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>
             <Fact label="Order value">{money(po.totalAmount)}</Fact>
             <Fact label="Received value">{money(po.lines.reduce((a: number, l: any) => a + l.receivedQty * l.unitPrice, 0))}</Fact>
-            <Fact label="Still to receive">{money(po.lines.reduce((a: number, l: any) => a + Math.max(0, l.qty - l.receivedQty) * l.unitPrice, 0))}</Fact>
+            <Fact label="Still to receive">{money(po.lines.reduce((a: number, l: any) => a + l.pending * l.unitPrice, 0))}</Fact>
+            {closedValue > 0 && <Fact label="Closed, not received">{money(closedValue)}</Fact>}
             <Fact label="Last activity">{po.history?.length ? fmtDateTime(po.history[po.history.length - 1].at) : fmtDateTime(po.updatedAt)}</Fact>
           </div>
           {po.cancelReason && <p className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Cancelled:</b> {po.cancelReason}</p>}
         </Card>
         <Card className="overflow-hidden">
-          <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">From</th><th className="px-4 py-2.5 text-right">Ordered</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5 text-right">Pending</th><th className="px-4 py-2.5">Status</th></tr></thead>
-            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5 text-muted">PR #{l.prNumber ?? '—'}</td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.receivedQty)}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td></tr>)}</tbody></table>
+          <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">From</th><th className="px-4 py-2.5 text-right">Ordered</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5 text-right">Pending</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
+            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5 text-muted">PR #{l.prNumber ?? '—'}</td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.receivedQty)}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={[l.closedReason, l.closedByName && `by ${l.closedByName}`, l.closedAt && fmtDateTime(l.closedAt)].filter(Boolean).join(' · ')}>{num(l.closedQty)} closed · {l.closedMode === 'reorder' ? 'to reorder' : 'not needed'}</span>}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td>
+              <td className="px-4 py-2.5 text-right">{canCloseLines && l.pending > 0 && <Button size="sm" variant="ghost" onClick={() => { setClosing(l); setCloseMode('reorder'); setCloseReason(''); }}><Ban />Close remaining</Button>}</td></tr>)}</tbody></table>
         </Card>
         {po.attachments?.length > 0 && <Card className="p-5"><p className="mb-2 text-sm font-semibold">Attachments</p><ul className="text-sm text-muted">{po.attachments.map((a: any) => <li key={a.key}>{a.name}</li>)}</ul></Card>}
         <Card className="p-5"><p className="mb-4 text-sm font-semibold">History</p>
           <Timeline items={po.history} />
         </Card>
       </div>
+      <Modal open={!!closing} onOpenChange={(o) => !o && setClosing(null)} title="Close the remaining quantity" description={closing ? `${closing.itemName}: ${num(closing.pending)} ${closing.unit} still due of ${num(closing.qty)} ordered (${num(closing.receivedQty)} received). The other lines of this order are not affected.` : undefined}
+        footer={<><Button variant="ghost" onClick={() => setClosing(null)}>Back</Button><Button loading={closeLine.isPending} onClick={() => closeLine.mutate()}><Ban />Close {closing ? `${num(closing.pending)} ${closing.unit}` : ''}</Button></>}>
+        <div className="space-y-4 text-sm">
+          <div className="grid gap-2" role="radiogroup" aria-label="What happens to the quantity">
+            {([
+              ['reorder', RotateCcw, 'Order it again', 'Still needed - the quantity goes back to the purchase request to quote and order again, from this or another vendor.'],
+              ['not_needed', Ban, 'Not needed anymore', 'Dropped from the purchase request too. If it came from a material request, the store can issue it from stock or the requester can close it.'],
+            ] as const).map(([m, I, title, help]) => (
+              <button key={m} type="button" role="radio" aria-checked={closeMode === m} onClick={() => setCloseMode(m)}
+                className={`flex gap-3 rounded-lg border p-3 text-left transition-colors ${closeMode === m ? 'border-brand/40 bg-brand-soft/30' : 'hover:bg-surface-2'}`}>
+                <I className={`mt-0.5 h-4 w-4 shrink-0 ${closeMode === m ? 'text-brand' : 'text-muted'}`} /><span><span className="block font-medium">{title}</span><span className="text-muted">{help}</span></span>
+              </button>
+            ))}
+          </div>
+          <Field label="Reason"><Textarea rows={2} value={closeReason} placeholder="e.g. vendor out of stock, design changed" onChange={(ev) => setCloseReason(ev.target.value)} /></Field>
+          <p className="text-xs text-muted">Stock and costs do not change - nothing closed was received.</p>
+        </div>
+      </Modal>
     </>
   );
 }

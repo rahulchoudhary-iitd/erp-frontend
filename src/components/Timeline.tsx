@@ -1,4 +1,4 @@
-import { Ban, Check, CircleDot, Clock, PackageCheck, Plus, Truck, X } from 'lucide-react';
+import { Ban, Check, CircleDot, Clock, PackageCheck, Plus, RotateCcw, Truck, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/misc';
 import { cn } from '@/lib/cn';
 import { fmtDateTime, money, num } from '@/lib/format';
@@ -36,6 +36,8 @@ const TONE: Record<string, { icon: any; cls: string }> = {
   dispatched: { icon: Truck, cls: 'bg-warn-soft text-warn' },
   received: { icon: PackageCheck, cls: 'bg-ok-soft text-ok' },
   balance_closed: { icon: Ban, cls: 'bg-surface-2 text-muted' },
+  line_closed: { icon: Ban, cls: 'bg-surface-2 text-muted' },
+  reopened: { icon: RotateCcw, cls: 'bg-info-soft text-info' },
 };
 
 /** A document's story, newest last: who did what and when. Shared by every request / return / dispatch screen. */

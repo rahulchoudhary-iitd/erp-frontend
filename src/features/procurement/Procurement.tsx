@@ -25,6 +25,36 @@ import { ItemPicker } from '@/features/inventory/shared';
 const need = (l: any) => l.quantity - (l.closedQty ?? 0);
 const PO_STATUS_LABEL: Record<string, string> = { pending_approval: 'Pending approval', approved: 'Approved', partially_received: 'Partly received', fully_received: 'Fully received', closed: 'Closed', cancelled: 'Cancelled' };
 
+type Origin = { requestId: string; requestNumber: number; projectId: string | null; projectName: string | null; deliverableId: string | null; deliverableName: string | null };
+
+/** The distinct project / deliverable origins of some lines (standalone lines have none). */
+const originsOf = (lines: any[]): Origin[] => {
+  const seen = new Map<string, Origin>();
+  for (const l of lines ?? []) if (l.origin) seen.set(l.origin.deliverableId ?? l.origin.requestId, l.origin);
+  return [...seen.values()];
+};
+
+/** "Deliverable · Project", optionally linked to the deliverable and to the material request it came from. */
+function OriginRef({ o, links, request = true }: { o: Origin; links?: boolean; request?: boolean }) {
+  const dl = o.deliverableName ?? o.projectName ?? '—';
+  return (
+    <span className="min-w-0">
+      {links && o.projectId ? <Link className="font-medium text-brand hover:underline" to={`/projects/${o.projectId}${o.deliverableId ? `?d=${o.deliverableId}` : ''}`}>{dl}</Link> : <span className="font-medium">{dl}</span>}
+      <span className="block text-xs font-normal text-muted">
+        {o.deliverableName && o.projectName ? o.projectName : ''}
+        {request && <>{o.deliverableName && o.projectName ? ' · ' : ''}{links ? <Link className="hover:underline" to={`/inventory/requests/${o.requestId}`}>request #{o.requestNumber}</Link> : `request #${o.requestNumber}`}</>}
+      </span>
+    </span>
+  );
+}
+
+/** Compact "for" cell for list rows: the first origin plus how many more. */
+const ForCell = ({ lines }: { lines: any[] }) => {
+  const os = originsOf(lines);
+  if (!os.length) return <span className="text-muted">Standalone</span>;
+  return <div className="text-sm"><OriginRef o={os[0]} />{os.length > 1 && <span className="text-xs text-muted">+{os.length - 1} more</span>}</div>;
+};
+
 const useVendors = () => useQuery({ queryKey: ['vendors'], queryFn: () => api.get<any[]>('/procurement/vendors', { includeInactive: true }) });
 
 // ----------------------------------------------------------------------------- purchase request sheet (quotes & allocation)
@@ -50,7 +80,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
           <Card className="p-4">
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <Fact label="Raised by"><span>{pr.createdByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(pr.createdAt)}</span></span></Fact>
-              <Fact label="Source">{pr.initiation === 'material_request' ? `Material request${pr.lines[0]?.originNumber ? ` #${pr.lines[0].originNumber}` : ''}` : 'Standalone'}</Fact>
+              <Fact label="For">{originsOf(pr.lines).length ? <span className="space-y-1.5">{originsOf(pr.lines).map((o) => <span key={o.requestId + o.deliverableId} className="block"><OriginRef o={o} links /></span>)}</span> : 'Standalone'}</Fact>
               <Fact label="Status"><StatusBadge status={pr.status} /></Fact>
               <Fact label="Items">{pr.lines.length}</Fact>
               <Fact label="Estimated value">{money(pr.lines.reduce((a: number, l: any) => { const c = l.quotes.filter((x: any) => !x.cancelled); return a + (c.length ? Math.min(...c.map((x: any) => x.unitPrice)) * l.quantity : 0); }, 0))}</Fact>
@@ -64,7 +94,7 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
             return (
               <Card key={l.id} className="overflow-hidden">
                 <div className="flex items-center gap-3 border-b bg-surface-2 px-4 py-3">
-                  <div className="min-w-0 flex-1"><p className="font-medium">{l.itemName}</p><p className="text-xs text-muted">{num(l.quantity)} {l.unit} · allocated {num(l.allocatedQty)} · received {num(l.receivedQty)}{l.closedQty > 0 ? ` · ${num(l.closedQty)} not needed` : ''}{l.originNumber ? ` · from request #${l.originNumber}` : ''}{l.deliverToName ? ` · to ${l.deliverToName}` : ''}</p></div>
+                  <div className="min-w-0 flex-1"><p className="font-medium">{l.itemName}</p><p className="text-xs text-muted">{num(l.quantity)} {l.unit} · allocated {num(l.allocatedQty)} · received {num(l.receivedQty)}{l.closedQty > 0 ? ` · ${num(l.closedQty)} not needed` : ''}{l.origin ? ` · for ${l.origin.deliverableName ?? l.origin.projectName}${l.origin.deliverableName && l.origin.projectName ? ` (${l.origin.projectName})` : ''} · request #${l.origin.requestNumber}` : l.originNumber ? ` · from request #${l.originNumber}` : ''}{l.deliverToName ? ` · to ${l.deliverToName}` : ''}</p></div>
                   <StatusBadge status={l.status} />
                   {can('procurement.quote') && l.status !== 'cancelled' && <Button size="sm" variant="outline" onClick={() => { setQuoting(l); setQ({ vendorId: '', unitPrice: '', quantityOffered: String(l.quantity), leadTimeDays: '', validUntil: '', notes: '' }); }}><Plus />Quote</Button>}
                   {can('procurement.request', 'procurement.allocate') && l.status === 'open' && !l.allocatedQty && <Button size="icon-sm" variant="ghost" className="text-bad" onClick={() => cancelLine.mutate(l.id)}><Trash2 /></Button>}
@@ -136,7 +166,7 @@ function RequestsTab() {
           { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-medium">#{getValue()}</span> },
           { header: 'Items', accessorKey: 'lines', enableSorting: false, cell: ({ getValue }: any) => <span>{getValue().slice(0, 2).map((l: any) => l.itemName).join(', ')}{getValue().length > 2 ? ` +${getValue().length - 2}` : ''}</span> },
           { header: 'Raised by', accessorFn: (r: any) => r.createdByName ?? r.createdByUser?.name ?? '' },
-          { header: 'Source', accessorKey: 'initiation', cell: ({ row: { original: r } }: any) => <span className="text-muted">{r.initiation === 'material_request' ? `Request #${r.lines[0]?.originNumber ?? ''}` : 'Standalone'}</span> },
+          { header: 'For', accessorKey: 'initiation', enableSorting: false, cell: ({ row: { original: r } }: any) => <ForCell lines={r.lines} /> },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
           { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="whitespace-nowrap text-muted">{fmtDateTime(getValue())}</span> },
         ] as any} />
@@ -167,7 +197,7 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
         {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
           <ul className="divide-y rounded-xl border">{allocs.map((a) => (
-            <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.originNumber ? ` · request #${a.originNumber}` : ''}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
+            <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.origin ? ` · for ${a.origin.deliverableName ?? a.origin.projectName}${a.origin.deliverableName && a.origin.projectName ? ` (${a.origin.projectName})` : ''} · request #${a.origin.requestNumber}` : ' · standalone'}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
           ))}</ul>))}
         <Field label="Expected date" hint="Goods are received into the central store"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field>
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
@@ -190,6 +220,7 @@ function OrdersTab() {
         columns={[
           { header: 'PO', accessorKey: 'poNumber', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },
           { header: 'Vendor', accessorKey: 'vendorName' },
+          { header: 'For', id: 'for', enableSorting: false, cell: ({ row: { original: r } }: any) => <ForCell lines={r.lines} /> },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} label={PO_STATUS_LABEL[getValue()]} /> },
           { header: 'Created by', accessorKey: 'createdByName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div className="text-sm"><p>{r.createdByName ?? '—'}</p><p className="text-xs text-muted">{fmtDateTime(r.createdAt)}</p></div> },
           { header: 'Approved by', accessorKey: 'approvedByName', enableSorting: false, cell: ({ row: { original: r } }: any) => r.approvedByName ? <div className="text-sm"><p>{r.approvedByName}</p><p className="text-xs text-muted">{fmtDateTime(r.approvedAt)}</p></div> : <span className="text-muted">{r.status === 'cancelled' ? `Cancelled${r.cancelledByName ? ` by ${r.cancelledByName}` : ''}` : '—'}</span> },
@@ -281,6 +312,7 @@ export function PoDetail() {
           <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
             <Fact label="Created by"><span>{po.createdByName ?? '—'}<span className="block text-xs font-normal text-muted">{fmtDateTime(po.createdAt)}</span></span></Fact>
             <Fact label={po.status === 'cancelled' ? 'Cancelled by' : 'Approved by'}>{po.status === 'cancelled' ? <span>{po.cancelledByName ?? '—'}<span className="block text-xs font-normal text-muted">{po.cancelledAt ? fmtDateTime(po.cancelledAt) : ''}</span></span> : po.approvedByName ? <span>{po.approvedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(po.approvedAt)}</span></span> : <span className="font-normal text-muted">Awaiting approval</span>}</Fact>
+            <Fact label="For">{originsOf(po.lines).length ? <span className="space-y-1.5">{originsOf(po.lines).map((o) => <span key={o.requestId + o.deliverableId} className="block"><OriginRef o={o} links /></span>)}</span> : 'Standalone'}</Fact>
             <Fact label="Deliver to">{po.deliverToName ?? 'Main store'}</Fact>
             <Fact label="Expected by">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>
             <Fact label="Order value">{money(po.totalAmount)}</Fact>
@@ -292,8 +324,8 @@ export function PoDetail() {
           {po.cancelReason && <p className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Cancelled:</b> {po.cancelReason}</p>}
         </Card>
         <Card className="overflow-hidden">
-          <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">From</th><th className="px-4 py-2.5 text-right">Ordered</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5 text-right">Pending</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
-            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5 text-muted">PR #{l.prNumber ?? '—'}</td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.receivedQty)}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={[l.closedReason, l.closedByName && `by ${l.closedByName}`, l.closedAt && fmtDateTime(l.closedAt)].filter(Boolean).join(' · ')}>{num(l.closedQty)} closed · {l.closedMode === 'reorder' ? 'to reorder' : 'not needed'}</span>}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td>
+          <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">For</th><th className="px-4 py-2.5 text-right">Ordered</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5 text-right">Pending</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
+            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5">{l.origin ? <OriginRef o={l.origin} links /> : <span className="text-muted">Standalone</span>}<span className="block text-xs text-muted">PR #{l.prNumber ?? '—'}</span></td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.receivedQty)}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={[l.closedReason, l.closedByName && `by ${l.closedByName}`, l.closedAt && fmtDateTime(l.closedAt)].filter(Boolean).join(' · ')}>{num(l.closedQty)} closed · {l.closedMode === 'reorder' ? 'to reorder' : 'not needed'}</span>}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td>
               <td className="px-4 py-2.5 text-right">{canCloseLines && l.pending > 0 && <Button size="sm" variant="ghost" onClick={() => { setClosing(l); setCloseMode('reorder'); setCloseReason(''); }}><Ban />Close remaining</Button>}</td></tr>)}</tbody></table>
         </Card>
         {po.attachments?.length > 0 && <Card className="p-5"><p className="mb-2 text-sm font-semibold">Attachments</p><ul className="text-sm text-muted">{po.attachments.map((a: any) => <li key={a.key}>{a.name}</li>)}</ul></Card>}

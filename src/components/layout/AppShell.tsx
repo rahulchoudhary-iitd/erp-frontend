@@ -132,6 +132,12 @@ export function AppShell() {
   const [palette, setPalette] = useState(false);
 
   useEffect(() => { setMobileOpen(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  // the browser tab shows the signed-in enterprise; sign-in pages and the platform admin keep the product name
+  const entName = me?.enterprise?.name;
+  useEffect(() => {
+    document.title = entName || 'Plinth';
+    return () => { document.title = 'Plinth'; };
+  }, [entName]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
     window.addEventListener('keydown', h);

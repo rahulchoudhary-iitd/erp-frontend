@@ -146,20 +146,43 @@ function ImportTab() {
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<any[]>([]);
-  const m = useMutation({ mutationFn: () => api.post('/inventory/import', { rows }), onSuccess: (r: any) => { toast.success(`Imported: ${r.created ?? 0} created, ${r.skipped ?? 0} skipped`); setRows([]); qc.invalidateQueries(); }, onError: (e) => toast.error(e) });
+  const [errors, setErrors] = useState<Array<{ row: number; error: string }>>([]);
+  const m = useMutation({
+    mutationFn: () => api.post('/inventory/import', { rows }),
+    onSuccess: (r: any) => {
+      const done = `${r.created ?? 0} created, ${r.updated ?? 0} updated${r.openings ? `, ${r.openings} opening stock entries` : ''}`;
+      if (r.rejected) toast.warn(`Imported with problems: ${done}, ${r.rejected} rejected`, 'The rejected rows are listed below.');
+      else toast.success(`Imported: ${done}`);
+      setErrors(r.errors ?? []);
+      setRows([]);
+      qc.invalidateQueries();
+    },
+    onError: (e) => toast.error(e),
+  });
+  // "1,200" / "₹ 85" -> number; blank or unreadable -> left out
+  const toNum = (v?: string) => { const n = parseFloat((v ?? '').replace(/[^0-9.-]/g, '')); return isNaN(n) ? undefined : n; };
   const pick = async (file?: File) => {
     if (!file) return;
+    setErrors([]);
     try {
       const objs = toObjects(await readTable(file), ALIASES).filter((r) => r.name);
-      setRows(objs.map((r) => ({ ...r, reorderLevel: r.reorderLevel ? +r.reorderLevel : undefined, openingQty: r.openingQty ? +r.openingQty : undefined, unitCost: r.unitCost ? +r.unitCost : undefined })));
+      if (!objs.length) return toast.warn('No items found in that file', 'The first row must be the header, with at least Group, Category, Name and Unit columns.');
+      setRows(objs.map((r) => ({ ...r, reorderLevel: toNum(r.reorderLevel), openingQty: toNum(r.openingQty), unitCost: toNum(r.unitCost) })));
     } catch (e) { toast.error(e); }
   };
   return (
     <Card className="p-6">
       <p className="font-semibold">Import items from a spreadsheet</p>
-      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups, categories and locations are created as needed.</p>
-      <input ref={ref} hidden type="file" accept=".csv,.xlsx" onChange={(e) => pick(e.target.files?.[0])} />
+      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups and categories are created as needed; a Location must be an existing store (blank = the default store). Existing items with the same name are updated.</p>
+      {/* reset the input so choosing the same (corrected) file again still fires onChange */}
+      <input ref={ref} hidden type="file" accept=".csv,.xlsx" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
       <div className="mt-4 flex items-center gap-3"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>{!!rows.length && <><span className="text-sm text-muted">{rows.length} rows ready</span><Button loading={m.isPending} onClick={() => m.mutate()}>Import</Button></>}</div>
+      {!!errors.length && (
+        <div className="mt-4 rounded-lg border border-bad/30 bg-bad/5 p-3 text-sm">
+          <p className="mb-1 font-medium">Rows not imported</p>
+          <ul className="max-h-60 space-y-0.5 overflow-auto">{errors.map((x) => <li key={x.row}><span className="text-muted">Row {x.row + 1}:</span> {x.error}</li>)}</ul>
+        </div>
+      )}
     </Card>
   );
 }

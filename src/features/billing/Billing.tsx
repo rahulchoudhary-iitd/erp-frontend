@@ -23,10 +23,10 @@ import { useToast } from '@/lib/toast';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Same rule as the server: wastage on cost, overhead on cost + wastage, profit on cost + wastage + overhead. */
+/** Same rule as the server: wastage on cost, overhead on cost (not on wastage), profit on cost + wastage + overhead. */
 const priceFromCost = (cost: number, w: number, o: number, p: number) => {
   const wastage = r2((cost * w) / 100);
-  const overhead = r2(((cost + wastage) * o) / 100);
+  const overhead = r2((cost * o) / 100);
   const profit = r2(((cost + wastage + overhead) * p) / 100);
   return { cost: r2(cost), wastage, overhead, profit, price: r2(cost + wastage + overhead + profit) };
 };
@@ -142,7 +142,7 @@ export function InvoiceEditor() {
           <Field label="Tax treatment"><Select value={f.taxTreatment} onChange={(v) => setF({ ...f, taxTreatment: v })} options={[{ value: 'intra_state', label: 'Within state (CGST + SGST)' }, { value: 'inter_state', label: 'Between states (IGST)' }]} /></Field>
           <Field label="Default tax %"><Input type="number" min="0" max="100" step="any" value={f.taxRatePercent} onChange={(e) => setF({ ...f, taxRatePercent: e.target.value })} /></Field>
           <div className="space-y-3 border-t pt-4">
-            <div><p className="text-sm font-semibold">Price from cost</p><p className="text-xs text-muted">Applied to every line picked from a deliverable: wastage on the cost, overhead on cost + wastage, profit on that.</p></div>
+            <div><p className="text-sm font-semibold">Price from cost</p><p className="text-xs text-muted">Applied to every line picked from a deliverable: wastage and overhead on the cost, profit on cost + wastage + overhead.</p></div>
             <div className="grid grid-cols-3 gap-2">
               <Field label="Wastage %"><Input type="number" min="0" step="any" value={f.wastagePercent} onChange={(e) => setF({ ...f, wastagePercent: e.target.value })} /></Field>
               <Field label="Overhead %"><Input type="number" min="0" step="any" value={f.overheadPercent} onChange={(e) => setF({ ...f, overheadPercent: e.target.value })} /></Field>

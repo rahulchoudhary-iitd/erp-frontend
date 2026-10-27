@@ -15,12 +15,28 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Reads a .csv or .xlsx File into rows of strings (first sheet). */
+const cell = (c: unknown) => (c === null || c === undefined ? '' : c instanceof Date ? c.toISOString().slice(0, 16).replace('T', ' ') : String(c));
+
+/** What a spreadsheet file really is, from its first bytes - Excel files are often renamed to .csv, so the name is not trusted. */
+export function sniffTable(head: Uint8Array): 'xlsx' | 'xls' | 'csv' {
+  if (head[0] === 0x50 && head[1] === 0x4b) return 'xlsx'; // zip
+  if (head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) return 'xls'; // Excel 97-2003 (OLE compound file)
+  return 'csv';
+}
+
+/** Reads a .csv, .xlsx or .xls File into rows of strings (first sheet). */
 export async function readTable(file: File): Promise<string[][]> {
-  if (/\.xlsx$/i.test(file.name)) {
+  const kind = sniffTable(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
+  if (kind === 'xlsx') {
     const { readSheet } = await import('read-excel-file/browser');
-    const rows = (await readSheet(file)) as unknown[][];
-    return rows.map((r) => r.map((c) => (c === null || c === undefined ? '' : c instanceof Date ? c.toISOString().slice(0, 16).replace('T', ' ') : String(c))));
+    return ((await readSheet(file)) as unknown[][]).map((r) => r.map(cell));
+  }
+  if (kind === 'xls') {
+    // SheetJS is only loaded for the old format; read-excel-file cannot read it
+    const XLSX = await import('xlsx');
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '', blankrows: false });
+    return rows.map((r) => r.map(cell));
   }
   return parseCsv(await file.text());
 }

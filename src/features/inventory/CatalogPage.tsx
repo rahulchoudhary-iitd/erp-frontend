@@ -175,7 +175,7 @@ function ImportTab() {
       <p className="font-semibold">Import items from a spreadsheet</p>
       <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups and categories are created as needed; a Location must be an existing store (blank = the default store). Existing items with the same name are updated.</p>
       {/* reset the input so choosing the same (corrected) file again still fires onChange */}
-      <input ref={ref} hidden type="file" accept=".csv,.xlsx" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
       <div className="mt-4 flex items-center gap-3"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>{!!rows.length && <><span className="text-sm text-muted">{rows.length} rows ready</span><Button loading={m.isPending} onClick={() => m.mutate()}>Import</Button></>}</div>
       {!!errors.length && (
         <div className="mt-4 rounded-lg border border-bad/30 bg-bad/5 p-3 text-sm">

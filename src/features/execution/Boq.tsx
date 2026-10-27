@@ -78,7 +78,7 @@ function BoqEditor({ projectId, boq, onClose }: { projectId: string; boq: any | 
   return (
     <Modal open onOpenChange={(o) => !o && onClose()} size="xl" title={boq ? 'Edit BOQ' : 'Prepare BOQ'} description="Every cost of executing the project, item by item. Material lines use catalog items and limit what the site can request; other lines limit work orders."
       footer={<><span className="mr-auto text-sm text-muted">Total <b className="text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!filled.length || !filled.every(lineOk) || dupe} onClick={() => m.mutate()}>Save draft</Button></>}>
-      <input ref={fileRef} hidden type="file" accept=".csv,.xlsx" onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={fileRef} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ''; }} />
       <div className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Flag at % of BOQ" hint={boq ? `Now ${num(boq.flagPercent)}% - leave empty to keep it` : 'Empty uses the company setting'} className="w-56"><Input type="number" min="1" max="1000" value={flag} onChange={(e) => setFlag(e.target.value)} /></Field>

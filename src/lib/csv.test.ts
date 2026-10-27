@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv, toObjects } from './csv';
+import { parseCsv, sniffTable, toObjects } from './csv';
+
+describe('sniffTable', () => {
+  it('tells the format from the first bytes, not the name', () => {
+    expect(sniffTable(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))).toBe('xlsx');
+    expect(sniffTable(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]))).toBe('xls');
+    expect(sniffTable(new TextEncoder().encode('Group,Name'))).toBe('csv');
+  });
+});
 
 describe('parseCsv', () => {
   it('handles quotes, escaped quotes, CRLF and a BOM', () => {

@@ -28,6 +28,7 @@ import { useToast } from '@/lib/toast';
 import DeliverableSheet from './DeliverableSheet';
 import { PROJECT_STATUSES } from './ProjectsPage';
 import TrackerEditor, { type TrackerData } from './Tracker';
+import { ProjectTasks } from '@/features/tasks/Tasks';
 
 function DueLabel({ d }: { d: any }) {
   if (!d.dueDate) return <span className="text-xs text-subtle">No date</span>;
@@ -262,6 +263,7 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const { can, hasModule } = useAuth();
   const [edit, setEdit] = useState(false);
+  const showTasks = hasModule('tasks') && can('tasks.use', 'tasks.view_all', 'tasks.manage');
   const { data: p, isLoading, isError } = useQuery({ queryKey: ['project', id], queryFn: () => api.get(`/projects/${id}`) });
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-96" /></div>;
   if (isError || !p) return <EmptyState icon={AlertCircle} title="Project not found" action={<Button asChild variant="outline"><Link to="/projects">Back to projects</Link></Button>} />;
@@ -272,8 +274,9 @@ export default function ProjectDetail() {
         description={[p.code, p.customer?.name, p.owner && `Owner ${p.owner.name}`, p.dueDate && `Due ${fmtDate(p.dueDate)}`].filter(Boolean).join(' · ')}
         actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
       <Tabs defaultValue="deliverables">
-        <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger><TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
+        <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger>{showTasks && <TabsTrigger value="tasks">Tasks</TabsTrigger>}<TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
         <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>
+        {showTasks && <TabsContent value="tasks"><ProjectTasks projectId={id!} /></TabsContent>}
         <TabsContent value="tracker"><TrackerTab projectId={id!} /></TabsContent>
         {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} /></TabsContent>}
       </Tabs>

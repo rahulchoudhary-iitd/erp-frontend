@@ -25,8 +25,9 @@ export function StatusPill({ name, color }: { name: string; color?: string }) {
   return <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium" style={color ? { borderColor: `${color}55`, background: `${color}18`, color } : undefined}><span className="h-1.5 w-1.5 rounded-full bg-current" />{name}</span>;
 }
 
-function Discussion({ id, onRead }: { id: string; onRead: () => void }) {
-  const { me, can } = useAuth();
+/** A comment thread with attachments and inline system entries, for anything served at `${base}/comments`. */
+export function Discussion({ base, canPost, onRead }: { base: string; canPost: boolean; onRead?: () => void }) {
+  const { me } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const [text, setText] = useState('');
@@ -34,10 +35,10 @@ function Discussion({ id, onRead }: { id: string; onRead: () => void }) {
   const [uploading, setUploading] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   // Live-ish thread without sockets: refetch every 6 s while the panel is open.
-  const { data, isLoading } = useQuery({ queryKey: ['comments', id], queryFn: () => api.get<any[]>(`/deliverables/${id}/comments`), refetchInterval: 6_000 });
-  useEffect(() => { api.post(`/deliverables/${id}/read`).then(onRead).catch(() => undefined); }, [id, data?.length]);
+  const { data, isLoading } = useQuery({ queryKey: ['comments', base], queryFn: () => api.get<any[]>(`${base}/comments`), refetchInterval: 6_000 });
+  useEffect(() => { if (onRead) api.post(`${base}/read`).then(onRead).catch(() => undefined); }, [base, data?.length]); // eslint-disable-line
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [data?.length]);
-  const send = useMutation({ mutationFn: () => api.post(`/deliverables/${id}/comments`, { body: text, attachments: files }), onSuccess: () => { setText(''); setFiles([]); qc.invalidateQueries({ queryKey: ['comments', id] }); }, onError: (e) => toast.error(e) });
+  const send = useMutation({ mutationFn: () => api.post(`${base}/comments`, { body: text, attachments: files }), onSuccess: () => { setText(''); setFiles([]); qc.invalidateQueries({ queryKey: ['comments', base] }); }, onError: (e) => toast.error(e) });
   return (
     <div className="flex h-full min-h-[24rem] flex-col">
       <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -55,7 +56,7 @@ function Discussion({ id, onRead }: { id: string; onRead: () => void }) {
         ))}
         <div ref={end} />
       </div>
-      {can('projects.comment') && (
+      {canPost && (
         <div className="border-t bg-surface p-3">
           {files.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{files.map((f) => <span key={f.key} className="inline-flex items-center gap-1.5 rounded-md bg-surface-2 px-2 py-1 text-xs"><Paperclip className="h-3 w-3" />{f.name}<button onClick={() => setFiles(files.filter((x) => x.key !== f.key))}><X className="h-3 w-3" /></button></span>)}</div>}
           <div className="flex items-end gap-2">
@@ -120,7 +121,7 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
             )}
             {manage && <div className="border-t pt-4"><Button variant="ghost" className="text-bad" onClick={() => setDel(true)}><Trash2 />Delete deliverable</Button></div>}
           </TabsContent>
-          <TabsContent value="discussion" className="mt-0 min-h-0 flex-1"><Discussion id={id!} onRead={() => qc.invalidateQueries({ queryKey: ['unread', projectId] })} /></TabsContent>
+          <TabsContent value="discussion" className="mt-0 min-h-0 flex-1"><Discussion base={`/deliverables/${id}`} canPost={can('projects.comment')} onRead={() => qc.invalidateQueries({ queryKey: ['unread', projectId] })} /></TabsContent>
           {furniture && <TabsContent value="cost" className="mt-0 flex-1 space-y-5 overflow-y-auto p-5">
             <div className="grid gap-3 sm:grid-cols-3">{[['Material', d.materialCost], ['Labour', d.laborCost], ['Total', d.totalCost]].map(([k, v]) => <div key={k as string} className="rounded-xl bg-surface-2 p-4"><p className="text-xs text-muted">{k}</p><p className="mt-1 text-xl font-semibold tabular">{money(v as number)}</p></div>)}</div>
             <div className="flex items-center gap-3 rounded-xl border p-4 text-sm"><Clock className="h-5 w-5 text-muted" /><span>Tracked time <b className="ml-1 tabular">{minutesLabel(d.trackedMinutes ?? 0)}</b></span></div>

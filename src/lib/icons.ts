@@ -1,11 +1,11 @@
 import {
   ArrowLeftRight, Blocks, BarChart3, Boxes, Building2, CalendarCheck, CalendarRange, ClipboardList, FileClock, FileSignature, FolderKanban, Fingerprint, HardHat, LayoutDashboard, Library, Megaphone, PackageSearch, Network, PartyPopper, Plane,
-  ListChecks, ReceiptIndianRupee, Repeat, ScrollText, Truck, Undo2, Warehouse, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Store, Timer, Users, Users2, Workflow, Circle, type LucideIcon,
+  ListChecks, ReceiptIndianRupee, Repeat, ScrollText, Truck, Undo2, Warehouse, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Store, SquareCheckBig, Timer, Users, Users2, Workflow, Circle, type LucideIcon,
 } from 'lucide-react';
 
 const MAP: Record<string, LucideIcon> = {
   ArrowLeftRight, Blocks, BarChart3, Boxes, Building2, CalendarCheck, CalendarRange, ClipboardList, FileClock, FileSignature, FolderKanban, Fingerprint, HardHat, LayoutDashboard, Library, Megaphone, PackageSearch, Network, PartyPopper, Plane,
-  ListChecks, ReceiptIndianRupee, Repeat, ScrollText, Truck, Undo2, Warehouse, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Store, Timer, Users, Users2, Workflow,
+  ListChecks, ReceiptIndianRupee, Repeat, ScrollText, Truck, Undo2, Warehouse, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Store, SquareCheckBig, Timer, Users, Users2, Workflow,
 };
 /** Menu icons are named by the backend catalog; unknown names degrade to a dot instead of crashing. */
 export const iconFor = (name?: string): LucideIcon => (name && MAP[name]) || Circle;

@@ -57,6 +57,8 @@ const ExecUndelivered = lazy(() => import('@/features/execution/Undelivered'));
 const ExecBoqPortfolio = lazy(() => import('@/features/execution/BoqAnalysis'));
 const ExecSettings = lazy(() => import('@/features/execution/Settings'));
 const AllDeliverables = lazy(() => import('@/features/projects/AllDeliverables'));
+const TasksPage = lazy(() => import('@/features/tasks/Tasks'));
+const TaskSettingsPage = lazy(() => import('@/features/tasks/Tasks').then((m) => ({ default: m.TaskSettingsPage })));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
 export { L, el };
@@ -92,6 +94,8 @@ export const router = createBrowserRouter([
           { path: 'projects', element: el(ProjectsPage, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },
           { path: 'projects/setup', element: el(ProjectSetup, { module: 'projects', perms: ['projects.templates'] }) },
           { path: 'projects/:id', element: el(ProjectDetail, { module: 'projects', perms: ['projects.view_all', 'projects.view_assigned'] }) },
+          { path: 'tasks', element: el(TasksPage, { module: 'tasks', perms: ['tasks.use', 'tasks.view_all', 'tasks.manage'] }) },
+          { path: 'tasks/settings', element: el(TaskSettingsPage, { module: 'tasks', perms: ['tasks.configure'] }) },
           { path: 'time', element: el(TimePage, { module: 'timetracking', perms: ['time.self'] }) },
           { path: 'time/team', element: el(TeamTime, { module: 'timetracking', perms: ['time.team', 'time.view_all'] }) },
           { path: 'inventory', element: el(StockPage, { module: 'inventory', perms: ['inventory.view'] }) },

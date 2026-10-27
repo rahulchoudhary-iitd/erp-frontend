@@ -21,25 +21,34 @@ import TrackerEditor, { type TrackerData } from './Tracker';
 const CATS = [{ value: 'todo', label: 'To do (start)' }, { value: 'active', label: 'In progress' }, { value: 'blocked', label: 'Blocked' }, { value: 'done', label: 'Done (finish)' }, { value: 'cancelled', label: 'Not required' }];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30) || 'status';
 
+/** Ordered statuses with colour and category. Statuses already saved keep their key when renamed (records point at it). */
+export function StatusesEditor({ value, onChange, saved = [] }: { value: any[]; onChange: (v: any[]) => void; saved?: string[] }) {
+  const set = (i: number, p: any) => onChange(value.map((s, j) => (j === i ? { ...s, ...p } : s)));
+  return (
+    <>
+      <div className="space-y-2">{value.map((s, i) => (
+        <div key={i} className="flex items-center gap-2"><input type="color" value={s.color} onChange={(e) => set(i, { color: e.target.value })} className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border bg-surface p-1" aria-label="Colour" />
+          <Input className="flex-1" value={s.name} placeholder="Status name" onChange={(e) => set(i, { name: e.target.value, key: saved.includes(s.key) ? s.key : slug(e.target.value) })} />
+          <div className="w-44 shrink-0"><Select value={s.category} onChange={(v) => set(i, { category: v })} options={CATS} /></div>
+          <Button variant="ghost" size="icon-sm" className="text-bad" disabled={value.length <= 2} onClick={() => onChange(value.filter((_, j) => j !== i))}><Trash2 /></Button></div>
+      ))}</div>
+      <Button variant="outline" size="sm" onClick={() => onChange([...value, { key: `status_${value.length + 1}`, name: '', color: '#64748b', category: 'active' }])}><Plus />Add status</Button>
+    </>
+  );
+}
+
 function WorkflowEditor({ w, onClose }: { w: any | null; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [f, setF] = useState<any>({ name: '', statuses: [], isDefault: false });
   useEffect(() => { if (w) setF(w.id ? { id: w.id, name: w.name, isDefault: w.isDefault, statuses: w.statuses.map((s: any) => ({ ...s })) } : { name: '', isDefault: false, statuses: [{ key: 'todo', name: 'To do', color: '#94a3b8', category: 'todo' }, { key: 'in_progress', name: 'In progress', color: '#3b82f6', category: 'active' }, { key: 'done', name: 'Done', color: '#10b981', category: 'done' }] }); }, [w]);
   const save = useMutation({ mutationFn: () => { const b = { name: f.name, isDefault: f.isDefault, statuses: f.statuses.map((s: any) => ({ key: s.key, name: s.name, color: s.color, category: s.category })) }; return f.id ? api.put(`/project-setup/workflows/${f.id}`, b) : api.post('/project-setup/workflows', b); }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['workflows'] }); onClose(); }, onError: (e) => toast.error(e) });
-  const set = (i: number, p: any) => setF({ ...f, statuses: f.statuses.map((s: any, j: number) => (j === i ? { ...s, ...p } : s)) });
   return (
     <Modal open={!!w} onOpenChange={(o) => !o && onClose()} size="lg" title={f.id ? 'Edit workflow' : 'New workflow'} description="Statuses a deliverable moves through. The category tells the system how to treat each one."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.name.trim() || f.statuses.length < 2} onClick={() => save.mutate()}>Save workflow</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-[1fr_auto]"><Field label="Name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field><label className="flex items-end gap-3 pb-2 text-sm"><Switch checked={f.isDefault} onCheckedChange={(v) => setF({ ...f, isDefault: v })} />Default</label></div>
-        <div className="space-y-2">{f.statuses.map((s: any, i: number) => (
-          <div key={i} className="flex items-center gap-2"><input type="color" value={s.color} onChange={(e) => set(i, { color: e.target.value })} className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border bg-surface p-1" aria-label="Colour" />
-            <Input className="flex-1" value={s.name} placeholder="Status name" onChange={(e) => set(i, { name: e.target.value, key: f.id && w?.statuses?.some((x: any) => x.key === s.key) ? s.key : slug(e.target.value) })} />
-            <div className="w-44 shrink-0"><Select value={s.category} onChange={(v) => set(i, { category: v })} options={CATS} /></div>
-            <Button variant="ghost" size="icon-sm" className="text-bad" disabled={f.statuses.length <= 2} onClick={() => setF({ ...f, statuses: f.statuses.filter((_: any, j: number) => j !== i) })}><Trash2 /></Button></div>
-        ))}</div>
-        <Button variant="outline" size="sm" onClick={() => setF({ ...f, statuses: [...f.statuses, { key: `status_${f.statuses.length + 1}`, name: '', color: '#64748b', category: 'active' }] })}><Plus />Add status</Button>
+        <StatusesEditor value={f.statuses} onChange={(statuses) => setF({ ...f, statuses })} saved={f.id ? (w?.statuses ?? []).map((x: any) => x.key) : []} />
         <p className="text-xs text-muted">"Done" and "Not required" statuses unblock deliverables that depend on this one. Every workflow needs one starting and one finishing status.</p>
       </div>
     </Modal>

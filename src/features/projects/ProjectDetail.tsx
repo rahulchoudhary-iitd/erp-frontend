@@ -186,16 +186,20 @@ function TrackerTab({ projectId }: { projectId: string }) {
   );
 }
 
-function CostTab({ projectId, budget }: { projectId: string; budget: number }) {
-  const { data, isLoading } = useQuery({ queryKey: ['project-cost', projectId], queryFn: () => api.get(`/reports/projects/${projectId}/cost`) });
-  if (isLoading) return <Skeleton className="h-48" />;
+function CostTab({ projectId }: { projectId: string }) {
+  const { data, isLoading } = useQuery({ queryKey: ['project-cost', projectId, ''], queryFn: () => api.get(`/reports/projects/${projectId}/cost`) });
+  if (isLoading || !data) return <Skeleton className="h-48" />;
   const t = data.totals;
+  const budget = data.project.budget;
+  const multi = data.lines.length > 1;
   return (
     <div className="space-y-5">
-      <div className="grid gap-3 sm:grid-cols-4">{[['Material', t.materialCost], ['Labour', t.laborCost], ['Site consumption', t.directMaterialCost], ['Total cost', t.totalCost]].map(([k, v], i) => <Card key={k as string} className={cn('p-4', i === 3 && 'bg-brand-soft/50')}><p className="text-xs text-muted">{k}</p><p className="mt-1 text-xl font-semibold tabular">{money(v as number)}</p></Card>)}</div>
+      <div className="grid gap-3 sm:grid-cols-3">{[['Material', t.materialCost], ['Labour & work', t.laborCost], ['Total cost', t.totalCost]].map(([k, v], i) => <Card key={k as string} className={cn('p-4', i === 2 && 'bg-brand-soft/50')}><p className="text-xs text-muted">{k}</p><p className="mt-1 text-xl font-semibold tabular">{money(v as number)}</p></Card>)}</div>
       {budget > 0 && <Card className="p-4"><div className="mb-2 flex justify-between text-sm"><span className="text-muted">Budget used</span><span className="font-medium tabular">{money(t.totalCost)} of {money(budget)} · {data.budgetUsedPct}%</span></div><Progress value={data.budgetUsedPct} tone={data.budgetUsedPct > 100 ? 'bad' : data.budgetUsedPct > 85 ? 'warn' : 'brand'} /></Card>}
-      <Card className="overflow-hidden"><table className="w-full text-sm"><thead className="bg-surface-2/70 text-xs uppercase tracking-wide text-muted"><tr><th className="px-4 py-2.5 text-left">Deliverable</th><th className="px-4 py-2.5 text-right">Material</th><th className="px-4 py-2.5 text-right">Labour</th><th className="px-4 py-2.5 text-right">Total</th></tr></thead>
-        <tbody>{data.deliverables.map((d: any) => <tr key={d.id} className="border-t"><td className="px-4 py-2.5 font-medium">{d.name}</td><td className="px-4 py-2.5 text-right tabular">{money(d.materialCost)}</td><td className="px-4 py-2.5 text-right tabular">{money(d.laborCost)}</td><td className="px-4 py-2.5 text-right font-medium tabular">{money(d.totalCost)}</td></tr>)}</tbody></table></Card>
+      {multi && <Card className="overflow-hidden"><table className="w-full text-sm"><thead className="bg-surface-2/70 text-xs uppercase tracking-wide text-muted"><tr><th className="px-4 py-2.5 text-left">Business line</th><th className="px-4 py-2.5 text-right">Material</th><th className="px-4 py-2.5 text-right">Labour & work</th><th className="px-4 py-2.5 text-right">Total</th><th className="px-4 py-2.5 text-right">Budget</th></tr></thead>
+        <tbody>{data.lines.map((l: any) => <tr key={l.key} className="border-t"><td className="px-4 py-2.5 font-medium">{l.label}</td><td className="px-4 py-2.5 text-right tabular">{money(l.materialCost)}</td><td className="px-4 py-2.5 text-right tabular">{money(l.laborCost)}</td><td className="px-4 py-2.5 text-right font-medium tabular">{money(l.totalCost)}</td><td className="px-4 py-2.5 text-right tabular text-muted">{l.budget ? money(l.budget) : '—'}</td></tr>)}</tbody></table></Card>}
+      {!!data.deliverables.length && <Card className="overflow-hidden"><table className="w-full text-sm"><thead className="bg-surface-2/70 text-xs uppercase tracking-wide text-muted"><tr><th className="px-4 py-2.5 text-left">Deliverable</th>{multi && <th className="px-4 py-2.5 text-left">Line</th>}<th className="px-4 py-2.5 text-right">Material</th><th className="px-4 py-2.5 text-right">Labour</th><th className="px-4 py-2.5 text-right">Total</th></tr></thead>
+        <tbody>{data.deliverables.map((d: any) => <tr key={d.id} className="border-t"><td className="px-4 py-2.5 font-medium">{d.name}</td>{multi && <td className="px-4 py-2.5 text-muted">{lineLabel(d.kind)}</td>}<td className="px-4 py-2.5 text-right tabular">{money(d.materialCost)}</td><td className="px-4 py-2.5 text-right tabular">{money(d.laborCost)}</td><td className="px-4 py-2.5 text-right font-medium tabular">{money(d.totalCost)}</td></tr>)}</tbody></table></Card>}
     </div>
   );
 }
@@ -271,7 +275,7 @@ export default function ProjectDetail() {
         <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger><TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
         <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>
         <TabsContent value="tracker"><TrackerTab projectId={id!} /></TabsContent>
-        {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} budget={p.budget} /></TabsContent>}
+        {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} /></TabsContent>}
       </Tabs>
       <EditProject p={p} open={edit} onClose={() => setEdit(false)} />
     </>

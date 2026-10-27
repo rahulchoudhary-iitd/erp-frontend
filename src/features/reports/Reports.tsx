@@ -6,10 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { EmptyState, PageHeader, Skeleton, Stat } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { fmtDate, money, num, toYmd } from '@/lib/format';
+import { lineLabel, useLines } from '@/lib/lines';
 import { useProjects } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { useSearchParams } from 'react-router-dom';
@@ -30,19 +32,27 @@ function TableView({ data, loading }: { data?: { columns: string[]; rows: any[][
 
 function ProjectCost() {
   const { options } = useProjects();
+  const { enabled } = useLines();
   const [sp, setSp] = useSearchParams();
   const pid = sp.get('project') ?? '';
-  const { data, isLoading } = useQuery({ queryKey: ['project-cost', pid], queryFn: () => api.get(`/reports/projects/${pid}/cost`), enabled: !!pid });
+  const line = sp.get('line') ?? '';
+  const { data, isLoading } = useQuery({ queryKey: ['project-cost', pid, line], queryFn: () => api.get(`/reports/projects/${pid}/cost`, { line: line || undefined }), enabled: !!pid });
   const chart = (data?.deliverables ?? []).map((d: any) => ({ name: d.name.length > 14 ? `${d.name.slice(0, 13)}…` : d.name, Material: d.materialCost, Labour: d.laborCost }));
+  const showLine = (data?.lines?.length ?? 0) > 1;
   return (
     <div className="space-y-5">
-      <div className="max-w-sm"><Combobox value={pid} onChange={(v) => setSp({ tab: 'project', project: v })} options={options} placeholder="Choose a project" /></div>
-      {!pid ? <EmptyState title="Pick a project" description="See where its money went, deliverable by deliverable." /> : isLoading || !data ? <Skeleton className="h-64" /> : (
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="w-full max-w-sm"><Combobox value={pid} onChange={(v) => setSp({ tab: 'project', project: v, ...(line ? { line } : {}) })} options={options} placeholder="Choose a project" /></div>
+        {enabled.length > 1 && <div className="w-44"><Select allowEmpty emptyLabel="All my lines" value={line} onChange={(v) => setSp({ tab: 'project', ...(pid ? { project: pid } : {}), ...(v ? { line: v } : {}) })} options={enabled.map((l) => ({ value: l.key, label: l.label }))} /></div>}
+      </div>
+      {!pid ? <EmptyState title="Pick a project" description="See where its money went, by business line and deliverable." /> : isLoading || !data ? <Skeleton className="h-64" /> : !data.lines.length ? <EmptyState title="No business line for you" description="Your role does not let you see the cost of any business line." /> : (
         <>
-          <div className="grid gap-4 sm:grid-cols-4"><Stat label="Material" value={money(data.totals.materialCost, { compact: true })} /><Stat label="Labour" value={money(data.totals.laborCost, { compact: true })} /><Stat label="Site consumption" value={money(data.totals.directMaterialCost, { compact: true })} /><Stat label="Total cost" value={money(data.totals.totalCost, { compact: true })} hint={data.budgetUsedPct != null ? `${data.budgetUsedPct}% of budget` : undefined} tone={data.budgetUsedPct > 100 ? 'bad' : 'brand'} /></div>
-          <Card className="p-5"><p className="mb-3 text-sm font-semibold">Cost by deliverable</p>
-            <div className="h-64"><ResponsiveContainer><BarChart data={chart}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--border))" /><XAxis dataKey="name" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} /><YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={(v) => money(v, { compact: true })} width={56} /><RTooltip formatter={(v) => money(Number(v))} cursor={{ fill: 'rgb(var(--surface-2))' }} /><Bar dataKey="Material" stackId="a" fill="rgb(var(--brand))" radius={[0, 0, 0, 0]} /><Bar dataKey="Labour" stackId="a" fill="rgb(var(--info))" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>
-          <TableView data={{ columns: ['Deliverable', 'Status', 'Material cost', 'Labour cost', 'Total cost'], rows: data.deliverables.map((d: any) => [d.name, d.status, d.materialCost, d.laborCost, d.totalCost]) }} />
+          <div className="grid gap-4 sm:grid-cols-3"><Stat label="Material" value={money(data.totals.materialCost, { compact: true })} hint={data.totals.directMaterialCost ? `incl. ${money(data.totals.directMaterialCost, { compact: true })} consumed on site` : undefined} /><Stat label="Labour & work" value={money(data.totals.laborCost, { compact: true })} /><Stat label="Total cost" value={money(data.totals.totalCost, { compact: true })} hint={data.budgetUsedPct != null ? `${data.budgetUsedPct}% of ${money(data.project.budget, { compact: true })} budget` : undefined} tone={data.budgetUsedPct > 100 ? 'bad' : 'brand'} /></div>
+          {showLine && <TableView data={{ columns: ['Business line', 'Deliverables', 'Material cost', 'Labour & work cost', 'Total cost', 'Budget'], rows: data.lines.map((l: any) => [l.label, l.deliverables, l.materialCost, l.laborCost, l.totalCost, l.budget || null]) }} />}
+          {data.lines.some((l: any) => l.key === 'execution') && <p className="text-xs text-muted">Execution cost is the real cost booked on the site: material received there and work done on work orders.</p>}
+          {!!chart.length && <Card className="p-5"><p className="mb-3 text-sm font-semibold">Cost by deliverable</p>
+            <div className="h-64"><ResponsiveContainer><BarChart data={chart}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--border))" /><XAxis dataKey="name" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} /><YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={(v) => money(v, { compact: true })} width={56} /><RTooltip formatter={(v) => money(Number(v))} cursor={{ fill: 'rgb(var(--surface-2))' }} /><Bar dataKey="Material" stackId="a" fill="rgb(var(--brand))" radius={[0, 0, 0, 0]} /><Bar dataKey="Labour" stackId="a" fill="rgb(var(--info))" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>}
+          {!!data.deliverables.length && <TableView data={{ columns: ['Deliverable', ...(showLine ? ['Line'] : []), 'Status', 'Material cost', 'Labour cost', 'Total cost'], rows: data.deliverables.map((d: any) => [d.name, ...(showLine ? [lineLabel(d.kind)] : []), d.status, d.materialCost, d.laborCost, d.totalCost]) }} />}
         </>
       )}
     </div>
@@ -106,19 +116,24 @@ function Wastage() {
 
 export default function ReportsPage() {
   const [sp, setSp] = useSearchParams();
+  const { enabled } = useLines();
+  // purchases, stock, pending receipts and wastage are furniture inventory
+  const furniture = enabled.some((l) => l.key === 'furniture');
   const deliverable = sp.get('deliverable');
   const tab = sp.get('tab') ?? (deliverable ? 'deliverable' : 'project');
   return (
     <>
       <PageHeader title="Reports" description="Where the money went, what is owed and what is on the shelf." />
       <Tabs value={tab} onValueChange={(t) => setSp({ tab: t })}>
-        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger>{deliverable && <TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>}<TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></TabsList>
+        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger>{deliverable && <TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>}{furniture && <><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
         <TabsContent value="project"><ProjectCost /></TabsContent>
         {deliverable && <TabsContent value="deliverable"><DeliverableCost id={deliverable} /></TabsContent>}
-        <TabsContent value="purchases"><RangeReport path="purchases" name="Purchases" /></TabsContent>
-        <TabsContent value="valuation"><Valuation /></TabsContent>
-        <TabsContent value="pending"><Pending /></TabsContent>
-        <TabsContent value="wastage"><Wastage /></TabsContent>
+        {furniture && <>
+          <TabsContent value="purchases"><RangeReport path="purchases" name="Purchases" /></TabsContent>
+          <TabsContent value="valuation"><Valuation /></TabsContent>
+          <TabsContent value="pending"><Pending /></TabsContent>
+          <TabsContent value="wastage"><Wastage /></TabsContent>
+        </>}
       </Tabs>
     </>
   );

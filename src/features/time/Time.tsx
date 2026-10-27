@@ -15,16 +15,9 @@ import { useNow } from '@/lib/hooks';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 
-const live = (e: any, now: number) => {
-  let total = 0, open: number | null = null;
-  for (const ev of e.events) {
-    const t = new Date(ev.time).getTime();
-    if (ev.type === 'start' || ev.type === 'resume') open = t;
-    else if (open !== null) { total += t - open; open = null; }
-  }
-  if (open !== null) total += Math.min(now, open + 12 * 3600_000) - open;
-  return Math.round(total / 1000);
-};
+/** Seconds that count: the server's figure (only time inside first in - last out), ticking on while it is counting. */
+const live = (e: any, now: number) => Math.round((e.seconds ?? e.minutes * 60) + (e.counting ? Math.max(0, now - Date.parse(e.asOf)) / 1000 : 0));
+const hmOf = (t: string | Date) => fmtDate(t, 'h:mm a');
 const clock = (s: number) => `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
 function Heat({ year, month, data }: { year: number; month: number; data: Array<{ date: string; minutes: number }> }) {
@@ -60,18 +53,27 @@ export default function TimePage() {
   const start = useMutation({ mutationFn: () => api.post('/time/timers', { title: title.trim() || work.data?.find((w) => idOf(w) === deliverable)?.name, deliverableId: deliverable || undefined }), onSuccess: () => { setTitle(''); done(); }, onError: (e) => toast.error(e) });
   const act = useMutation({ mutationFn: ({ id, a }: { id: string; a: string }) => api.post(`/time/timers/${id}/${a}`), onSuccess: done, onError: (e) => toast.error(e) });
   const active = entries.data?.find((e) => e.status === 'active');
-  const grouped = useMemo(() => { const m = new Map<string, any[]>(); for (const e of entries.data ?? []) m.set(e.date, [...(m.get(e.date) ?? []), e]); return [...m].sort((a, b) => b[0].localeCompare(a[0])); }, [entries.data]);
-  const total = (entries.data ?? []).reduce((a, e) => a + (e.status === 'active' ? live(e, now) / 60 : e.minutes), 0);
+  // unfinished timers (running or on hold) are listed on their own at the top, whatever month they started in
+  const unfinished = (entries.data ?? []).filter((e) => e.status !== 'completed');
+  const prefix = `${ym.y}-${String(ym.m).padStart(2, '0')}-`;
+  const ofMonth = (entries.data ?? []).filter((e) => e.date.startsWith(prefix));
+  const grouped = useMemo(() => { const m = new Map<string, any[]>(); for (const e of ofMonth) if (e.status === 'completed') m.set(e.date, [...(m.get(e.date) ?? []), e]); return [...m].sort((a, b) => b[0].localeCompare(a[0])); }, [entries.data, ym]); // eslint-disable-line
+  const total = ofMonth.reduce((a, e) => a + live(e, now) / 60, 0);
+  const tracked = (entries.data ?? []).some((e) => e.attendanceTracked);
+  const row = (e: any, showDate = false) => (
+    <li key={e.id} className="flex items-center gap-4 px-5 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{e.title}</p><p className="truncate text-xs text-muted">{[showDate && fmtDate(e.date, 'd MMM yyyy'), e.deliverableName && `${e.projectName} · ${e.deliverableName}`].filter(Boolean).join(' · ')}{e.autoPausedAt && <span className="text-warn"> · Paused at last out {hmOf(e.autoPausedAt)}</span>}</p></div><StatusBadge status={e.status} /><span className="w-20 text-right text-sm tabular">{e.status === 'active' ? clock(live(e, now)) : minutesLabel(e.minutes)}</span>
+      {e.status === 'held' && <Button size="sm" variant="outline" onClick={() => act.mutate({ id: e.id, a: 'resume' })}><Play />Resume</Button>}{e.status === 'held' && <Button size="icon-sm" variant="ghost" aria-label="Complete" onClick={() => act.mutate({ id: e.id, a: 'complete' })}><CheckCircle2 /></Button>}</li>
+  );
   return (
     <>
-      <PageHeader title="Time tracker" description="Start a timer on what you're working on. One runs at a time; starting another parks the first." actions={<MonthNav year={ym.y} month={ym.m} onChange={(y, m) => setYm({ y, m })} />} />
+      <PageHeader title="Time tracker" description={`Start a timer on what you're working on. One runs at a time; starting another parks the first.${tracked ? ' Time counts only between your first punch-in and last punch-out, and a running timer pauses at your last out of the day.' : ''}`} actions={<MonthNav year={ym.y} month={ym.m} onChange={(y, m) => setYm({ y, m })} />} />
       <div className="grid gap-6 xl:grid-cols-[1fr_22rem]">
         <div className="space-y-6">
           <Card className="overflow-hidden">
             {active ? (
               <div className="flex flex-wrap items-center gap-5 bg-gradient-to-r from-brand-soft to-surface p-6">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-brand-fg"><Timer className="h-7 w-7" /></div>
-                <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wider text-brand-strong">Running</p><p className="truncate text-lg font-semibold">{active.title}</p>{active.deliverableName && <p className="truncate text-sm text-muted">{active.projectName} · {active.deliverableName}</p>}</div>
+                <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wider text-brand-strong">Running</p><p className="truncate text-lg font-semibold">{active.title}</p>{active.deliverableName && <p className="truncate text-sm text-muted">{active.projectName} · {active.deliverableName}</p>}{active.notCounting === 'no_punch_in' && <p className="text-sm text-warn">Not counting yet - time starts counting at your first punch-in today.</p>}{active.notCounting === 'capped' && <p className="text-sm text-warn">Not counting - a timer stops adding time after 12 hours.</p>}</div>
                 <p className="text-4xl font-semibold tabular tracking-tight">{clock(live(active, now))}</p>
                 <div className="flex gap-2"><Button variant="outline" onClick={() => act.mutate({ id: active.id, a: 'hold' })}><Pause />Hold</Button><Button onClick={() => act.mutate({ id: active.id, a: 'complete' })}><Square />Complete</Button></div>
               </div>
@@ -83,13 +85,14 @@ export default function TimePage() {
               </form>
             )}
           </Card>
+          {!!unfinished.length && <>
+            <div className="flex items-center justify-between"><h2 className="font-semibold">Not finished</h2><span className="text-sm text-muted">{unfinished.length} running or on hold</span></div>
+            <Card className="overflow-hidden"><ul className="divide-y">{unfinished.map((e) => row(e, true))}</ul></Card>
+          </>}
           <div className="flex items-center justify-between"><h2 className="font-semibold">This month</h2><Badge tone="brand">{minutesLabel(Math.round(total))} tracked</Badge></div>
-          {entries.isLoading ? <Skeleton className="h-48" /> : !grouped.length ? <Card><EmptyState icon={Timer} title="No time tracked this month" description="Start a timer above to begin." /></Card> : grouped.map(([date, list]) => (
-            <Card key={date} className="overflow-hidden"><div className="flex items-center justify-between border-b bg-surface-2/60 px-5 py-2.5 text-sm"><span className="font-semibold">{fmtDate(date, 'EEEE, d MMM')}</span><span className="tabular text-muted">{minutesLabel(Math.round(list.reduce((a: number, e: any) => a + (e.status === 'active' ? live(e, now) / 60 : e.minutes), 0)))}</span></div>
-              <ul className="divide-y">{list.map((e: any) => (
-                <li key={e.id} className="flex items-center gap-4 px-5 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{e.title}</p>{e.deliverableName && <p className="truncate text-xs text-muted">{e.projectName} · {e.deliverableName}</p>}</div><StatusBadge status={e.status} /><span className="w-20 text-right text-sm tabular">{e.status === 'active' ? clock(live(e, now)) : minutesLabel(e.minutes)}</span>
-                  {e.status === 'held' && <Button size="sm" variant="outline" onClick={() => act.mutate({ id: e.id, a: 'resume' })}><Play />Resume</Button>}{e.status !== 'completed' && e.status === 'held' && <Button size="icon-sm" variant="ghost" aria-label="Complete" onClick={() => act.mutate({ id: e.id, a: 'complete' })}><CheckCircle2 /></Button>}</li>
-              ))}</ul></Card>
+          {entries.isLoading ? <Skeleton className="h-48" /> : !grouped.length ? <Card><EmptyState icon={Timer} title="No finished timers this month" description={unfinished.length ? 'Timers still running or on hold are listed above.' : 'Start a timer above to begin.'} /></Card> : grouped.map(([date, list]) => (
+            <Card key={date} className="overflow-hidden"><div className="flex items-center justify-between border-b bg-surface-2/60 px-5 py-2.5 text-sm"><span className="font-semibold">{fmtDate(date, 'EEEE, d MMM')}</span><span className="tabular text-muted">{minutesLabel(Math.round(list.reduce((a: number, e: any) => a + e.minutes, 0)))}</span></div>
+              <ul className="divide-y">{list.map((e: any) => row(e))}</ul></Card>
           ))}
         </div>
         <Card className="h-fit"><CardHeader title="Month at a glance" />{cal.isLoading ? <Skeleton className="m-5 h-48" /> : <Heat year={ym.y} month={ym.m} data={cal.data ?? []} />}</Card>

@@ -200,18 +200,25 @@ function CostTab({ projectId, budget }: { projectId: string; budget: number }) {
   );
 }
 
+/** business line -> the module that runs it */
+const BUDGET_LINES: Array<[string, string, string]> = [['studio', 'Studio budget', 'studio'], ['furniture', 'Furniture budget', 'inventory'], ['execution', 'Execution budget', 'execution']];
+
 function EditProject({ p, open, onClose }: { p: any; open: boolean; onClose: () => void }) {
+  const { hasModule } = useAuth();
+  const lines = BUDGET_LINES.filter(([, , mod]) => hasModule(mod));
   const toast = useToast();
   const qc = useQueryClient();
   const { options: people } = usePeople();
   const [f, setF] = useState<any>({});
-  useEffect(() => { if (open && p) setF({ name: p.name, status: p.status, description: p.description ?? '', customerName: p.customer?.name ?? '', customerContact: p.customer?.contact ?? '', ownerId: p.ownerId ?? '', memberIds: (p.memberIds ?? []).map(String), startDate: p.startDate ?? '', dueDate: p.dueDate ?? '', budget: p.budget ?? '', isHidden: !!p.isHidden }); }, [open, p]);
-  const m = useMutation({ mutationFn: () => api.patch(`/projects/${idOf(p)}`, { name: f.name, status: f.status, description: f.description, customer: { name: f.customerName || undefined, contact: f.customerContact || undefined }, ownerId: f.ownerId || null, memberIds: f.memberIds, startDate: f.startDate || undefined, dueDate: f.dueDate || undefined, budget: f.budget === '' ? 0 : +f.budget, isHidden: f.isHidden }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['project', idOf(p)] }); qc.invalidateQueries({ queryKey: ['projects'] }); onClose(); }, onError: (e) => toast.error(e) });
+  useEffect(() => { if (open && p) setF({ name: p.name, status: p.status, description: p.description ?? '', customerName: p.customer?.name ?? '', customerContact: p.customer?.contact ?? '', ownerId: p.ownerId ?? '', memberIds: (p.memberIds ?? []).map(String), startDate: p.startDate ?? '', dueDate: p.dueDate ?? '', budget: p.budget ?? '', budgets: { studio: p.budgets?.studio ?? '', furniture: p.budgets?.furniture ?? '', execution: p.budgets?.execution ?? '' }, isHidden: !!p.isHidden }); }, [open, p]);
+  const m = useMutation({ mutationFn: () => api.patch(`/projects/${idOf(p)}`, { name: f.name, status: f.status, description: f.description, customer: { name: f.customerName || undefined, contact: f.customerContact || undefined }, ownerId: f.ownerId || null, memberIds: f.memberIds, startDate: f.startDate || undefined, dueDate: f.dueDate || undefined, ...(lines.length ? { budgets: Object.fromEntries(lines.map(([k]) => [k, f.budgets?.[k] === '' || f.budgets?.[k] === undefined ? 0 : +f.budgets[k]])) } : { budget: f.budget === '' ? 0 : +f.budget }), isHidden: f.isHidden }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['project', idOf(p)] }); qc.invalidateQueries({ queryKey: ['projects'] }); onClose(); }, onError: (e) => toast.error(e) });
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="Edit project" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.name?.trim()} onClick={() => m.mutate()}>Save</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" className="sm:col-span-2"><Input value={f.name ?? ''} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Status"><Select value={f.status} onChange={(v) => setF({ ...f, status: v })} options={PROJECT_STATUSES} /></Field><Field label="Budget"><Input type="number" min="0" value={f.budget ?? ''} onChange={(e) => setF({ ...f, budget: e.target.value })} /></Field>
+        <Field label="Status"><Select value={f.status} onChange={(v) => setF({ ...f, status: v })} options={PROJECT_STATUSES} /></Field>
+        {!lines.length && <Field label="Budget"><Input type="number" min="0" value={f.budget ?? ''} onChange={(e) => setF({ ...f, budget: e.target.value })} /></Field>}
+        {lines.map(([k, label]) => <Field key={k} label={label} hint={k === 'execution' ? 'Set from the approved BOQ total if left at 0' : undefined}><Input type="number" min="0" value={f.budgets?.[k] ?? ''} onChange={(e) => setF({ ...f, budgets: { ...f.budgets, [k]: e.target.value } })} /></Field>)}
         <Field label="Customer"><Input value={f.customerName ?? ''} onChange={(e) => setF({ ...f, customerName: e.target.value })} /></Field><Field label="Customer contact"><Input value={f.customerContact ?? ''} onChange={(e) => setF({ ...f, customerContact: e.target.value })} /></Field>
         <Field label="Owner"><Combobox clearable value={f.ownerId} onChange={(v) => setF({ ...f, ownerId: v })} options={people} /></Field><Field label="Members" hint="Can see the project and request material"><MultiCombobox value={f.memberIds ?? []} onChange={(v) => setF({ ...f, memberIds: v })} options={people} /></Field>
         <Field label="Start"><DatePicker clearable value={f.startDate} onChange={(v) => setF({ ...f, startDate: v })} /></Field><Field label="Due"><DatePicker clearable value={f.dueDate} onChange={(v) => setF({ ...f, dueDate: v })} /></Field>

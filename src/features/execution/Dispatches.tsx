@@ -11,7 +11,7 @@ import { useAuth } from '@/lib/auth';
 import { fmtDate, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
-import { channelLabel, reqNo } from './shared';
+import { channelLabel, FULFIL_LABEL, reqNo } from './shared';
 
 export default function DispatchesPage() {
   const { can } = useAuth();
@@ -24,7 +24,7 @@ export default function DispatchesPage() {
     { header: 'Request', accessorKey: 'requestNumber', cell: ({ row: { original: f } }: any) => <Link className="font-mono font-semibold text-brand hover:underline" to={`/execution/requests/${f.requestId}`}>{reqNo(f.requestNumber)}</Link> },
     { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: f } }: any) => <div><p className="font-medium">{f.itemName}</p><p className="text-xs text-muted">{channelLabel(f)}</p></div> },
     { header: 'To site', accessorKey: 'projectName' },
-    { header: 'Quantity', accessorKey: 'qty', cell: ({ row: { original: f } }: any) => <span className="tabular font-medium">{num(f.qty - f.received)} {f.unit}</span> },
+    { header: 'Quantity', accessorKey: 'qty', cell: ({ row: { original: f } }: any) => <span className="tabular font-medium">{num(f.qty - f.received - (f.closedQty ?? 0))} {f.unit}</span> },
   ];
   return (
     <>
@@ -37,7 +37,7 @@ export default function DispatchesPage() {
         </TabsContent>
         <TabsContent value="incoming">
           <DataTable loading={incoming.isLoading} data={incoming.data ?? []} empty={{ icon: PackageCheck, title: 'Nothing on its way', description: 'Open the request to book what arrives.' }}
-            columns={[...common, { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> }] as any} />
+            columns={[...common, { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue() === 'awaiting_provider' ? 'pending_approval' : getValue()} label={FULFIL_LABEL[getValue()]} /> }] as any} />
         </TabsContent>
       </Tabs>
     </>

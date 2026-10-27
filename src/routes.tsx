@@ -6,6 +6,7 @@ import { AccountPage, ForgotPasswordPage, LoginPage, SetPasswordPage, SetupPage 
 import { Home } from '@/features/dashboard/Home';
 import { AuditPage, DepartmentsPage, NotificationsPage, SettingsPage } from '@/features/people/OrgPages';
 import { EnterpriseDetailPage, EnterprisesPage, ModuleCatalogPage } from '@/features/platform/pages';
+import { EXEC_VIEW } from '@/features/execution/perms';
 
 // The public landing page is optional: it only exists in builds made with VITE_ENABLE_LANDING=true (customer deployments leave it off).
 export const LANDING_ENABLED = import.meta.env.VITE_ENABLE_LANDING === 'true';
@@ -45,6 +46,15 @@ const ExecDispatches = lazy(() => import('@/features/execution/Dispatches'));
 const ExecStore = lazy(() => import('@/features/execution/Store'));
 const ExecPurchases = lazy(() => import('@/features/execution/Purchases'));
 const ExecReturns = lazy(() => import('@/features/execution/Returns'));
+const ExecSiteDetail = lazy(() => import('@/features/execution/Sites').then((m) => ({ default: m.SiteDetail })));
+const ExecTransfers = lazy(() => import('@/features/execution/Transfers'));
+const ExecLoans = lazy(() => import('@/features/execution/Loans'));
+const ExecPos = lazy(() => import('@/features/execution/Pos'));
+const ExecPoDetail = lazy(() => import('@/features/execution/Pos').then((m) => ({ default: m.PoDetail })));
+const ExecWorkOrders = lazy(() => import('@/features/execution/WorkOrders'));
+const ExecWorkOrderDetail = lazy(() => import('@/features/execution/WorkOrders').then((m) => ({ default: m.WorkOrderDetail })));
+const ExecUndelivered = lazy(() => import('@/features/execution/Undelivered'));
+const ExecSettings = lazy(() => import('@/features/execution/Settings'));
 const AllDeliverables = lazy(() => import('@/features/projects/AllDeliverables'));
 const L = <T extends { default: any }>(f: () => Promise<T>) => lazy(f);
 const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends infer P ? Omit<P & object, 'children'> : never = {}) => <Gate {...(gate as object)}><C /></Gate>;
@@ -97,13 +107,22 @@ export const router = createBrowserRouter([
           { path: 'labour', element: el(LabourPage, { module: 'labour', perms: ['labour.view', 'labour.log'] }) },
           { path: 'reports', element: el(ReportsPage, { module: 'costing', perms: ['reports.cost'] }) },
           { path: 'content', element: el(ContentPage, { module: 'content', perms: ['content.view'] }) },
-          { path: 'execution', element: el(SitesPage, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure', 'execution.assign'] }) },
-          { path: 'execution/requests', element: el(ExecRequestsPage, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure'] }) },
-          { path: 'execution/requests/:id', element: el(ExecRequestDetail, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure'] }) },
+          { path: 'execution', element: el(SitesPage, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/sites/:projectId', element: el(ExecSiteDetail, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/requests', element: el(ExecRequestsPage, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/requests/:id', element: el(ExecRequestDetail, { module: 'execution', perms: EXEC_VIEW }) },
           { path: 'execution/dispatches', element: el(ExecDispatches, { module: 'execution', perms: ['execution.request', 'execution.store'] }) },
-          { path: 'execution/store', element: el(ExecStore, { module: 'execution', perms: ['execution.view_all', 'execution.store', 'execution.catalog', 'execution.procure', 'execution.allocate'] }) },
-          { path: 'execution/purchases', element: el(ExecPurchases, { module: 'execution', perms: ['execution.view_all', 'execution.procure', 'execution.allocate', 'execution.store'] }) },
-          { path: 'execution/returns', element: el(ExecReturns, { module: 'execution', perms: ['execution.view_all', 'execution.request', 'execution.allocate', 'execution.store', 'execution.procure'] }) },
+          { path: 'execution/store', element: el(ExecStore, { module: 'execution', perms: ['execution.view_all', 'execution.store', 'execution.catalog', 'execution.procure', 'execution.allocate', 'execution.approve_procurement'] }) },
+          { path: 'execution/purchases', element: el(ExecPurchases, { module: 'execution', perms: ['execution.view_all', 'execution.procure', 'execution.allocate', 'execution.approve_procurement', 'execution.store'] }) },
+          { path: 'execution/returns', element: el(ExecReturns, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/transfers', element: el(ExecTransfers, { module: 'execution', perms: ['execution.approve_pm'] }) },
+          { path: 'execution/loans', element: el(ExecLoans, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/pos', element: el(ExecPos, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/pos/:id', element: el(ExecPoDetail, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/work-orders', element: el(ExecWorkOrders, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/work-orders/:id', element: el(ExecWorkOrderDetail, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/undelivered', element: el(ExecUndelivered, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/settings', element: el(ExecSettings, { module: 'execution', perms: ['execution.configure'] }) },
           { path: 'platform/enterprises', element: el(EnterprisesPage, { superOnly: true }) },
           { path: 'platform/enterprises/:id', element: el(EnterpriseDetailPage, { superOnly: true }) },
           { path: 'platform/modules', element: el(ModuleCatalogPage, { superOnly: true }) },

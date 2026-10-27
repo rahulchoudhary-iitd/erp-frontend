@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowUpRight, Search } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Search } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Combobox } from '@/components/ui/combobox';
@@ -11,8 +11,11 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fmtDateTime, num } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
+import { useToast } from '@/lib/toast';
 
-export interface ExecItem { id: string; name: string; unit: string; group?: string; storeQty: number; reorderLevel?: number | null; active: boolean; low: boolean }
+export interface ExecItem { id: string; name: string; unit: string; group?: string; storeQty: number; reorderLevel?: number | null; active: boolean; low: boolean; storeValue?: number; avgCost?: number }
+
+export { EXEC_VIEW } from './perms';
 
 export const useExecItems = (includeInactive = false) =>
   useQuery({ queryKey: ['exec-items', includeInactive], queryFn: () => api.get<ExecItem[]>('/execution/items', { includeInactive }), staleTime: 30_000 });
@@ -25,19 +28,54 @@ export function ExecItemPicker({ value, onChange, placeholder = 'Find an item…
   return <Combobox value={value} onChange={(v) => onChange(v, items.find((i) => i.id === v))} options={items.map((i) => ({ value: i.id, label: i.name, hint: `${i.storeQty} ${i.unit} in store` }))} placeholder={placeholder} emptyText="No matching items" />;
 }
 
-export const LINE_LABEL: Record<string, string> = { created: 'Awaiting decision', approved: 'Approved', rejected: 'Not approved', cancelled: 'Cancelled', received: 'Received' };
+export const LINE_LABEL: Record<string, string> = { created: 'Awaiting project manager', pm_approved: 'Awaiting procurement', approved: 'Approved', rejected: 'Not approved', cancelled: 'Cancelled', received: 'Received' };
+export const LINE_TONE: Record<string, string> = { created: 'pending', pm_approved: 'pending_approval', approved: 'approved', rejected: 'rejected', cancelled: 'cancelled', received: 'received' };
 export const REQ_LABEL: Record<string, string> = { pending: 'Pending', approved: 'In progress', received: 'Received', closed: 'Closed' };
-export const channelLabel = (f: any) => (f.kind === 'store' ? 'Central store' : f.kind === 'site' ? `Site: ${f.fromSiteName}` : f.kind === 'local' ? 'Bought locally by the site' : 'Vendor purchase');
-export const reqNo = (n: number) => `SR-${String(n).padStart(4, '0')}`;
+export const channelLabel = (f: any) => (f.kind === 'store' ? 'Central store' : f.kind === 'site' ? `Site: ${f.fromSiteName}${f.transferType === 'loan' ? ' (loan)' : ''}` : f.kind === 'local' ? 'Bought locally by the site' : 'Vendor purchase');
+const pad = (p: string) => (n: number) => `${p}-${String(n).padStart(4, '0')}`;
+export const reqNo = pad('SR');
+export const poNo = pad('PO');
+export const woNo = pad('WO');
+export const loanNo = pad('LN');
+export const changeNo = pad('BC');
+export const FULFIL_LABEL: Record<string, string> = { awaiting_provider: 'Awaiting providing site', created: 'To dispatch', dispatched: 'Dispatched', received: 'Received', cancelled: 'Cancelled' };
+export const PO_LABEL: Record<string, string> = { pending_approval: 'Awaiting approval', approved: 'Approved', partially_received: 'Partly received', received: 'Received', closed: 'Closed', rejected: 'Rejected', cancelled: 'Cancelled' };
+export const WO_LABEL: Record<string, string> = { pending_approval: 'Awaiting approval', approved: 'Approved', completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled' };
+export const BOQ_KIND_LABEL: Record<string, string> = { material: 'Material', labour: 'Labour', work: 'Work', equipment: 'Equipment', other: 'Other' };
+export const COST_SOURCE_LABEL: Record<string, string> = {
+  store_issue: 'Issued from the store', site_transfer_in: 'Transferred in', site_transfer_out: 'Transferred out', loan_in: 'Borrowed', loan_out: 'Lent', loan_return_in: 'Loan returned to us', loan_return_out: 'Loan returned',
+  local_purchase: 'Local purchase', vendor_purchase: 'Vendor PO delivery', return_to_store: 'Returned to the store', return_to_vendor: 'Returned to the vendor', work_order: 'Work order', adjustment: 'Adjustment',
+};
+
+/** Hidden file input + button that uploads one file and hands back its reference. */
+export function useUpload(onDone: (f: { key: string; name: string }) => void) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const input = <input ref={ref} hidden type="file" onChange={async (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (!file) return; setBusy(true); try { const a = await api.upload(file, 'execution'); onDone({ key: a.key, name: a.name }); } catch (err) { toast.error(err); } finally { setBusy(false); } }} />;
+  return { input, busy, pick: () => ref.current?.click() };
+}
+
+/** BOQ position of an item: how much is left and how far the usage has gone. */
+export function BoqPosition({ p, unit, compact }: { p?: { boqQty: number; used: number; remaining: number; usagePercent: number; flagged: boolean } | null; unit?: string; compact?: boolean }) {
+  if (!p) return <span className="text-xs text-muted">Not in the BOQ</span>;
+  return (
+    <span className={cn('inline-flex flex-wrap items-center gap-1.5 text-xs', p.flagged ? 'text-warn' : 'text-muted')}>
+      {p.flagged && <AlertTriangle className="h-3.5 w-3.5" />}
+      <span><b className="tabular font-semibold">{num(p.remaining)}</b> {unit} left of {num(p.boqQty)}{!compact && ` · ${num(p.usagePercent, 0)}% used`}</span>
+    </span>
+  );
+}
 
 export const TXN_LABEL: Record<string, string> = {
   opening: 'Opening stock', adjustment: 'Count / adjustment', purchase_receipt: 'Purchase received', issued_to_site: 'Issued to a site', receipt_from_store: 'Received from the store',
   lent_to_site: 'Lent to another site', borrowed_from_site: 'Borrowed from a site', local_purchase: 'Bought locally', vendor_purchase: 'Vendor delivery', return_out: 'Returned from site', return_in: 'Returned to the store',
+  transferred_to_site: 'Transferred to a site', transferred_from_site: 'Transferred from a site', loan_returned_out: 'Loan sent back', loan_returned_in: 'Loan came back',
 };
 const refLink = (t: any) => {
-  const label = t.refNumber ? ({ exec_request: reqNo, exec_purchase: (n: number) => `PR-${String(n).padStart(4, '0')}`, exec_return: (n: number) => `RT-${String(n).padStart(4, '0')}` } as any)[t.refType]?.(t.refNumber) : null;
+  const label = t.refNumber ? ({ exec_request: reqNo, exec_purchase: pad('PR'), exec_return: pad('RT'), exec_po: poNo, exec_loan: loanNo } as any)[t.refType]?.(t.refNumber) : null;
   if (!label) return t.refType === 'exec_item' ? <span className="text-muted">Store count</span> : <span className="text-muted">—</span>;
-  const to = t.refType === 'exec_request' ? `/execution/requests/${t.refId}` : t.refType === 'exec_purchase' ? `/execution/purchases?open=${t.refId}` : `/execution/returns?open=${t.refId}`;
+  const to = ({ exec_request: `/execution/requests/${t.refId}`, exec_purchase: `/execution/purchases?open=${t.refId}`, exec_po: `/execution/pos/${t.refId}`, exec_loan: '/execution/loans' } as any)[t.refType] ?? `/execution/returns?open=${t.refId}`;
   return <Link to={to} className="font-mono font-semibold text-brand hover:underline" onClick={(e) => e.stopPropagation()}>{label}</Link>;
 };
 
@@ -55,7 +93,7 @@ export function TxnTable({ scope, projectId }: { scope: 'store' | 'site'; projec
     placeholderData: (p) => p,
   });
   const reset = (fn: () => void) => { fn(); setPage(1); };
-  const types = scope === 'store' ? ['opening', 'adjustment', 'purchase_receipt', 'issued_to_site', 'return_in'] : ['receipt_from_store', 'borrowed_from_site', 'local_purchase', 'vendor_purchase', 'lent_to_site', 'return_out'];
+  const types = scope === 'store' ? ['opening', 'adjustment', 'purchase_receipt', 'issued_to_site', 'return_in'] : ['receipt_from_store', 'transferred_from_site', 'borrowed_from_site', 'loan_returned_in', 'local_purchase', 'vendor_purchase', 'transferred_to_site', 'lent_to_site', 'loan_returned_out', 'return_out'];
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">

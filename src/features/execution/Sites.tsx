@@ -1,36 +1,69 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { HardHat, UserCog } from 'lucide-react';
 import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
-import { Modal, Sheet } from '@/components/ui/dialog';
+import { Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { PageHeader, Skeleton } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { num } from '@/lib/format';
+import { money, num } from '@/lib/format';
 import { usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
+import { BoqTab } from './Boq';
+import { CostTab, ReconciliationTab } from './ProjectCost';
 import { TxnTable } from './shared';
 
-function StockSheet({ site, onClose }: { site: any | null; onClose: () => void }) {
-  const { data } = useQuery({ queryKey: ['exec-site-stock', site?.projectId], queryFn: () => api.get<any[]>(`/execution/sites/${site.projectId}/stock`), enabled: !!site });
+function StockTab({ projectId, costs }: { projectId: string; costs: boolean }) {
+  const { data } = useQuery({ queryKey: ['exec-site-stock', projectId], queryFn: () => api.get<any[]>(`/execution/sites/${projectId}/stock`) });
+  if (!data) return <Skeleton className="h-32" />;
+  if (!data.length) return <p className="py-4 text-sm text-muted">Nothing on site yet.</p>;
+  const total = data.reduce((a, i) => a + (i.value ?? 0), 0);
   return (
-    <Sheet open={!!site} onOpenChange={(o) => !o && onClose()} width="max-w-4xl" title={site?.name ?? 'Site'} description={site ? `Supervisor: ${site.supervisor?.name ?? 'unassigned'} · Project manager: ${site.manager?.name ?? 'unassigned'}` : undefined}>
-      {site && (
-        <Tabs defaultValue="stock" className="p-5">
-          <TabsList><TabsTrigger value="stock">On site now</TabsTrigger><TabsTrigger value="txns">Transactions</TabsTrigger></TabsList>
-          <TabsContent value="stock">
-            {!data ? <Skeleton className="h-32" /> : !data.length ? <p className="py-4 text-sm text-muted">Nothing on site yet.</p> : (
-              <ul className="divide-y">{data.map((i) => <li key={i.itemId} className="flex items-center justify-between px-1 py-3 text-sm"><span className="font-medium">{i.name}</span><span className="tabular">{num(i.qty)} <span className="text-muted">{i.unit}</span></span></li>)}</ul>
-            )}
-          </TabsContent>
-          <TabsContent value="txns"><TxnTable scope="site" projectId={site.projectId} /></TabsContent>
-        </Tabs>
-      )}
-    </Sheet>
+    <DataTable data={data} dense columns={[
+      { header: 'Item', accessorKey: 'name', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },
+      { header: 'On site', accessorKey: 'qty', meta: { className: 'text-right' }, cell: ({ row: { original: i } }: any) => <span className="tabular font-semibold">{num(i.qty)} <span className="text-xs font-normal text-muted">{i.unit}</span></span> },
+      ...(costs ? [
+        { header: 'Avg cost', accessorKey: 'avgCost', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular text-muted">{money(getValue())}</span> },
+        { header: 'Value', accessorKey: 'value', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular">{money(getValue())}</span> },
+      ] : []),
+    ] as any} footer={costs ? <tr><td colSpan={4} className="px-4 py-2 text-right text-sm">Total value <b className="ml-2 tabular">{money(total)}</b></td></tr> : undefined} />
+  );
+}
+
+/** One site: its stock, BOQ, cost, material reconciliation and stock trail. */
+export function SiteDetail() {
+  const { projectId = '' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const { can } = useAuth();
+  const { data } = useQuery({ queryKey: ['exec-sites', false], queryFn: () => api.get<any[]>('/execution/sites', { mine: false }) });
+  const site = data?.find((s) => s.projectId === projectId);
+  const costs = can('execution.view_costs');
+  const tab = params.get('tab') ?? 'stock';
+  return (
+    <>
+      <PageHeader back={<Link to="/execution" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Sites & stock</Link>} title={site?.name ?? 'Site'}
+        description={site ? `Supervisor: ${site.supervisor?.name ?? 'unassigned'} · Project manager: ${site.manager?.name ?? 'unassigned'}` : undefined}
+        actions={<Button variant="outline" asChild><Link to={`/execution/work-orders?projectId=${projectId}`}>Work orders</Link></Button>} />
+      <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
+        <TabsList>
+          <TabsTrigger value="stock">On site now</TabsTrigger>
+          <TabsTrigger value="boq">BOQ</TabsTrigger>
+          {costs && <TabsTrigger value="cost">Cost</TabsTrigger>}
+          <TabsTrigger value="recon">Reconciliation</TabsTrigger>
+          <TabsTrigger value="txns">Transactions</TabsTrigger>
+        </TabsList>
+        <TabsContent value="stock"><StockTab projectId={projectId} costs={costs} /></TabsContent>
+        <TabsContent value="boq"><BoqTab projectId={projectId} /></TabsContent>
+        {costs && <TabsContent value="cost"><CostTab projectId={projectId} /></TabsContent>}
+        <TabsContent value="recon"><ReconciliationTab projectId={projectId} costs={costs} /></TabsContent>
+        <TabsContent value="txns"><TxnTable scope="site" projectId={projectId} /></TabsContent>
+      </Tabs>
+    </>
   );
 }
 
@@ -53,8 +86,8 @@ function AssignModal({ site, onClose }: { site: any | null; onClose: () => void 
 
 export default function SitesPage() {
   const { can, me } = useAuth();
-  const [mine, setMine] = useState(!can('execution.view_all', 'execution.allocate', 'execution.assign'));
-  const [stock, setStock] = useState<any | null>(null);
+  const [mine, setMine] = useState(!can('execution.view_all', 'execution.approve_procurement', 'execution.allocate', 'execution.assign', 'execution.boq_prepare', 'execution.boq_approve', 'execution.view_costs'));
+  const nav = useNavigate();
   const [assign, setAssign] = useState<any | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ['exec-sites', mine], queryFn: () => api.get<any[]>('/execution/sites', { mine }) });
   const cols = [
@@ -66,9 +99,8 @@ export default function SitesPage() {
   ];
   return (
     <>
-      <PageHeader title="Sites & stock" description="Every project run as a site, who runs it and what is on it." actions={can('execution.view_all', 'execution.allocate', 'execution.assign') && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />My sites only</label>} />
-      <DataTable loading={isLoading} data={data ?? []} onRowClick={(s: any) => setStock(s)} columns={cols as any} empty={{ icon: HardHat, title: mine ? 'You are not assigned to any site' : 'No projects yet', description: mine ? 'An administrator assigns site supervisors and project managers.' : 'Create a project first, then assign its supervisor here.' }} />
-      <StockSheet site={stock} onClose={() => setStock(null)} />
+      <PageHeader title="Sites & stock" description="Every project run as a site, who runs it and what is on it." actions={can('execution.view_all', 'execution.approve_procurement', 'execution.allocate', 'execution.assign', 'execution.boq_prepare', 'execution.boq_approve', 'execution.view_costs') && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />My sites only</label>} />
+      <DataTable loading={isLoading} data={data ?? []} onRowClick={(s: any) => nav(`/execution/sites/${s.projectId}`)} columns={cols as any} empty={{ icon: HardHat, title: mine ? 'You are not assigned to any site' : 'No projects yet', description: mine ? 'An administrator assigns site supervisors and project managers.' : 'Create a project first, then assign its supervisor here.' }} />
       {assign && <AssignModal key={assign.projectId} site={assign} onClose={() => setAssign(null)} />}
     </>
   );

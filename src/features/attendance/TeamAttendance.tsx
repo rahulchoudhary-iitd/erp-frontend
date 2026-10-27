@@ -58,7 +58,7 @@ function MonthGrid({ year, month, dept, q }: { year: number; month: number; dept
         <table className="w-full border-separate border-spacing-0 text-xs">
           <thead><tr>
             <th className="sticky left-0 z-10 min-w-[14rem] border-b bg-surface-2 px-4 py-2.5 text-left font-semibold uppercase tracking-wide text-muted">Person</th>
-            {days.map((d) => <th key={d} className="min-w-[1.75rem] border-b bg-surface-2 px-0.5 py-2.5 text-center font-medium text-muted tabular">{d}</th>)}
+            {days.map((d) => <th key={d} className="min-w-[2.25rem] border-b bg-surface-2 px-0.5 py-2.5 text-center font-medium text-muted tabular">{d}</th>)}
             {['Present', 'Absent', 'Leave', 'Payable'].map((h) => <th key={h} className="whitespace-nowrap border-b bg-surface-2 px-3 py-2.5 text-right font-semibold uppercase tracking-wide text-muted">{h}</th>)}
           </tr></thead>
           <tbody>
@@ -67,9 +67,9 @@ function MonthGrid({ year, month, dept, q }: { year: number; month: number; dept
                 <td className="sticky left-0 z-10 border-b bg-surface px-4 py-2 group-hover:bg-surface-2"><div className="flex items-center gap-3"><Avatar name={r.name} size={28} /><div className="min-w-0"><p className="truncate text-[13px] font-medium">{r.name}</p><p className="truncate text-[11px] text-muted">{r.department ?? r.designation}</p></div></div></td>
                 {r.days.map((d: any, i: number) => {
                   const st = DAY_STATUS[d.s] ?? DAY_STATUS.na;
-                  return (<td key={i} className="border-b p-0.5 text-center group-hover:bg-surface-2/50">
+                  return (<td key={i} className="border-b p-px text-center group-hover:bg-surface-2/50">
                     <Tooltip content={`${i + 1}: ${st.label}${d.in ? ` · ${hm12(d.in)}–${hm12(d.out)}` : ''}${d.a ? ` · −${d.a}` : ''}`}>
-                      <span className={cn('mx-auto flex h-6 w-6 items-center justify-center rounded text-[10px] font-bold', st.cell, st.text)}>{st.code}</span>
+                      <span className={cn('flex h-9 w-full items-center justify-center rounded-md text-[11px] font-bold', st.fill, st.text)}>{st.code}</span>
                     </Tooltip></td>);
                 })}
                 <td className="border-b px-3 py-2 text-right tabular font-medium group-hover:bg-surface-2/50">{r.summary.presentDays}</td>
@@ -81,7 +81,7 @@ function MonthGrid({ year, month, dept, q }: { year: number; month: number; dept
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap gap-x-5 gap-y-2 border-t p-4">{LEGEND.map((k) => <span key={k} className="flex items-center gap-2 text-xs text-muted"><span className={cn('flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold', DAY_STATUS[k].cell, DAY_STATUS[k].text)}>{DAY_STATUS[k].code}</span>{DAY_STATUS[k].label}</span>)}</div>
+      <div className="flex flex-wrap gap-x-5 gap-y-2 border-t p-4">{LEGEND.map((k) => <span key={k} className="flex items-center gap-2 text-xs text-muted"><span className={cn('flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold', DAY_STATUS[k].fill, DAY_STATUS[k].text)}>{DAY_STATUS[k].code}</span>{DAY_STATUS[k].label}</span>)}</div>
     </Card>
   );
 }

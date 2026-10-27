@@ -15,6 +15,7 @@ import { money, num } from '@/lib/format';
 import { usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { BoqTab } from './Boq';
+import { AnalysisTab } from './BoqAnalysis';
 import { CostTab, ReconciliationTab } from './ProjectCost';
 import { TxnTable } from './shared';
 
@@ -53,12 +54,14 @@ export function SiteDetail() {
         <TabsList>
           <TabsTrigger value="stock">On site now</TabsTrigger>
           <TabsTrigger value="boq">BOQ</TabsTrigger>
+          {costs && <TabsTrigger value="analysis">BOQ vs actual</TabsTrigger>}
           {costs && <TabsTrigger value="cost">Cost</TabsTrigger>}
           <TabsTrigger value="recon">Reconciliation</TabsTrigger>
           <TabsTrigger value="txns">Transactions</TabsTrigger>
         </TabsList>
         <TabsContent value="stock"><StockTab projectId={projectId} costs={costs} /></TabsContent>
         <TabsContent value="boq"><BoqTab projectId={projectId} /></TabsContent>
+        {costs && <TabsContent value="analysis"><AnalysisTab projectId={projectId} /></TabsContent>}
         {costs && <TabsContent value="cost"><CostTab projectId={projectId} /></TabsContent>}
         <TabsContent value="recon"><ReconciliationTab projectId={projectId} costs={costs} /></TabsContent>
         <TabsContent value="txns"><TxnTable scope="site" projectId={projectId} /></TabsContent>

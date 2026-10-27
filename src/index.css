@@ -10,6 +10,9 @@
   --ok: 5 150 105; --ok-soft: 220 252 238; --warn: 217 119 6; --warn-soft: 254 243 219;
   --bad: 220 38 38; --bad-soft: 254 226 226; --info: 2 132 199; --info-soft: 224 242 254;
   --shadow: 15 23 42;
+  /* chart series (categorical order validated for colour-blind separation) and the diverging pair */
+  --series-1: 42 120 214; --series-2: 235 104 52; --series-3: 27 175 122; --series-4: 237 161 0; --series-5: 232 123 164;
+  --div-pos: 42 120 214; --div-neg: 227 73 72;
   color-scheme: light;
 }
 [data-theme='dark'] {
@@ -19,6 +22,8 @@
   --ok: 52 211 153; --ok-soft: 10 50 38; --warn: 251 191 36; --warn-soft: 56 40 8;
   --bad: 248 113 113; --bad-soft: 62 20 20; --info: 56 189 248; --info-soft: 8 40 60;
   --shadow: 0 0 0;
+  --series-1: 57 135 229; --series-2: 217 89 38; --series-3: 25 158 112; --series-4: 201 133 0; --series-5: 213 81 129;
+  --div-pos: 57 135 229; --div-neg: 230 103 103;
   color-scheme: dark;
 }
 

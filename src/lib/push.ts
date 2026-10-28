@@ -28,8 +28,23 @@ const keyBytes = (b64: string) => {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 };
 
-/** Subscribe (or refresh the subscription) and tell the server. Needs notification permission already granted. */
-export async function enablePush(publicKey?: string | null) {
+const b64url = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** the endpoint this browser is registered with (for the settings test) */
+export const pushEndpoint = () => { try { return localStorage.getItem(FLAG); } catch { return null; } };
+
+let enabling: Promise<boolean> | null = null;
+/**
+ * Subscribe (or refresh the subscription) and tell the server. Needs notification permission already granted.
+ * One at a time - across the tabs of this browser too - so two tabs loading together cannot register twice; and when
+ * the browser's registration has changed, the old one is removed from the server.
+ */
+export function enablePush(publicKey?: string | null): Promise<boolean> {
+  enabling ??= ((navigator as any).locks?.request ? (navigator as any).locks.request('erp-push', () => doEnable(publicKey)) : doEnable(publicKey)).finally(() => { enabling = null; });
+  return enabling!;
+}
+
+async function doEnable(publicKey?: string | null) {
   if (!pushSupported()) { lastPushError = 'This browser does not support push notifications'; return false; }
   if (Notification.permission !== 'granted') { lastPushError = 'Notifications are not allowed for this site'; return false; }
   const key = publicKey ?? (await api.get<any>('/notifications/preferences').catch(() => null))?.push?.publicKey;
@@ -38,13 +53,13 @@ export async function enablePush(publicKey?: string | null) {
   if (!reg) return false;
   try {
     let sub = await reg.pushManager.getSubscription();
-    // a subscription made with another key (e.g. before the keys were set) cannot be reused
-    const current = sub?.options?.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
-    const want = keyBytes(key);
-    if (sub && current && (current.length !== want.length || current.some((b, i) => b !== want[i]))) { await sub.unsubscribe(); sub = null; }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+    // a subscription made with another key cannot be reused (compared as text: the bytes come back in different shapes)
+    const current = sub?.options?.applicationServerKey ? b64url(sub.options.applicationServerKey) : null;
+    if (sub && current && current !== key.replace(/=+$/, '')) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
     const json = sub.toJSON() as any;
-    await api.post('/notifications/push-subscriptions', { endpoint: json.endpoint, keys: json.keys });
+    const before = pushEndpoint();
+    await api.post('/notifications/push-subscriptions', { endpoint: json.endpoint, keys: json.keys, replaces: before && before !== json.endpoint ? before : undefined });
     try { localStorage.setItem(FLAG, json.endpoint); } catch { /* private mode */ }
     lastPushError = null;
     return true;
@@ -53,6 +68,13 @@ export async function enablePush(publicKey?: string | null) {
     console.warn('Push subscription failed:', e);
     return false;
   }
+}
+
+/** Ask the server to push to this browser after a few seconds; resolves with the push service's answer. */
+export async function testPush(delaySeconds = 5): Promise<{ result: string; message: string }> {
+  const endpoint = pushEndpoint();
+  if (!endpoint) return { result: 'not_registered', message: 'This browser is not registered for push yet' };
+  return api.post('/notifications/push-test', { endpoint, delaySeconds });
 }
 
 /** Stop pushes to this browser (alerts turned off, or signing out so the next person does not get them). */

@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton, Switch } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { canAskDesktop, desktopAlertsOn, setDesktopAlerts } from '@/lib/alerts';
-import { enablePush, lastPushError, pushActive, pushSupported } from '@/lib/push';
+import { enablePush, lastPushError, pushActive, pushSupported, testPush } from '@/lib/push';
 import { useToast } from '@/lib/toast';
 
 /** This browser's alert status, with the one button that matters for it. */
@@ -31,6 +31,17 @@ function ThisBrowser({ available }: { available: boolean }) {
   else if (!on) status = { tone: 'neutral', text: 'Off', hint: canAskDesktop() ? 'Turn on to get alerts on this computer or phone.' : 'Alerts are off on this browser.' };
   else if (pushActive()) status = { tone: 'ok', text: 'On, even with the app closed', hint: 'Alerts arrive while the browser is running, even with every tab of the app closed. On iPhone, add the app to the home screen first.' };
   else status = { tone: 'warn', text: 'On while a tab is open', hint: available && pushSupported() ? `Alerts arrive only while a tab of the app is open.${lastPushError ? ` (${lastPushError})` : ''}` : 'Alerts arrive while a tab of the app is open - this browser cannot receive them with the app closed.' };
+  const [testing, setTesting] = useState(false);
+  const test = async () => {
+    setTesting(true);
+    toast.info('Test notification in 5 seconds', 'Switch to another window or app now to see it arrive.');
+    try {
+      const r = await testPush(5);
+      if (r.result === 'sent') toast.success('Sent to this browser', `${r.message}. If nothing appeared, check your computer's notification settings for the browser and Do Not Disturb.`);
+      else toast.warn('Could not send the test', r.message);
+      if (r.result === 'gone' || r.result === 'not_registered') await enablePush();
+    } catch (e) { toast.error(e); } finally { setTesting(false); force((n) => n + 1); }
+  };
   const retry = async () => { setBusy(true); const ok = await enablePush(); setBusy(false); if (!ok) toast.warn('Could not register this browser', lastPushError ?? undefined); else toast.success('This browser now gets alerts with the app closed'); force((n) => n + 1); };
   return (
     <Card className="flex flex-wrap items-center gap-4 p-5">
@@ -39,6 +50,7 @@ function ThisBrowser({ available }: { available: boolean }) {
         <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">Desktop & phone alerts on this browser <Badge tone={status.tone}>{status.text}</Badge></p>
         <p className="mt-0.5 text-xs text-muted">{status.hint}</p>
       </div>
+      {on && pushActive() && <Button variant="outline" loading={testing} onClick={test}>Send test notification</Button>}
       {on && !pushActive() && available && pushSupported() && <Button loading={busy} onClick={retry}>Also when closed</Button>}
       {!blocked && 'Notification' in window && <Button variant={on ? 'outline' : 'default'} loading={busy} onClick={toggle}>{on ? 'Turn off' : 'Turn on'}</Button>}
     </Card>

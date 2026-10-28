@@ -150,8 +150,8 @@ function ImportTab() {
   const m = useMutation({
     mutationFn: () => api.post('/inventory/import', { rows }),
     onSuccess: (r: any) => {
-      const done = `${r.created ?? 0} created, ${r.updated ?? 0} updated${r.openings ? `, ${r.openings} opening stock entries` : ''}`;
-      if (r.rejected) toast.warn(`Imported with problems: ${done}, ${r.rejected} rejected`, 'The rejected rows are listed below.');
+      const done = `${r.created ?? 0} new item${r.created === 1 ? '' : 's'}${r.openings ? `, ${r.openings} with opening stock` : ''}`;
+      if (r.rejected) toast.warn(`Imported ${done}; ${r.rejected} row${r.rejected === 1 ? '' : 's'} not imported`, 'Items already in the catalog or repeated in the sheet are skipped - the rows are listed below.');
       else toast.success(`Imported: ${done}`);
       setErrors(r.errors ?? []);
       setRows([]);
@@ -173,7 +173,7 @@ function ImportTab() {
   return (
     <Card className="p-6">
       <p className="font-semibold">Import items from a spreadsheet</p>
-      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups and categories are created as needed; a Location must be an existing store (blank = the default store). Existing items with the same name are updated.</p>
+      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups and categories are created as needed; a Location must be an existing store (blank = the default store). Each item is registered once: rows for items already in the catalog (same name, ignoring capitals and spaces) or repeated in the sheet are not imported, and their quantity is not added - change existing stock with a stock adjustment.</p>
       {/* reset the input so choosing the same (corrected) file again still fires onChange */}
       <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
       <div className="mt-4 flex items-center gap-3"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>{!!rows.length && <><span className="text-sm text-muted">{rows.length} rows ready</span><Button loading={m.isPending} onClick={() => m.mutate()}>Import</Button></>}</div>

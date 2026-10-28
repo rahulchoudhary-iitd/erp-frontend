@@ -4,11 +4,23 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
+import { useToast } from '@/lib/toast';
 
 export interface ChatUnread { total: number; conversations: number; muted: number }
 
 const DESKTOP_KEY = 'erp.chat.desktop';
-export const desktopAlertsOn = () => { try { return localStorage.getItem(DESKTOP_KEY) === 'on' && 'Notification' in window && Notification.permission === 'granted'; } catch { return false; } };
+/** On by default once the browser allows notifications; the bell icon on the Chat page turns them off. */
+export const desktopAlertsOn = () => { try { return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(DESKTOP_KEY) !== 'off'; } catch { return false; } };
+/** the browser has not been asked yet (so a "turn on" prompt makes sense) */
+export const canAskDesktop = () => 'Notification' in window && Notification.permission === 'default';
+/** the person is not looking at this tab: it is hidden, or the window is behind another app */
+export const away = () => document.hidden || !document.hasFocus();
+export function showDesktop(title: string, body: string | undefined, tag: string, onClick: () => void) {
+  try {
+    const note = new Notification(title, { body, tag });
+    note.onclick = () => { window.focus(); onClick(); note.close(); };
+  } catch { /* some mobile browsers only allow notifications from a service worker */ }
+}
 export async function setDesktopAlerts(on: boolean) {
   if (on && 'Notification' in window && Notification.permission !== 'granted') {
     if ((await Notification.requestPermission()) !== 'granted') return false;
@@ -32,21 +44,22 @@ export function useChatUnread() {
     queryKey: ['chat-unread'], queryFn: () => api.get<ChatUnread>('/chat/unread'), enabled: on,
     refetchInterval: () => (connected ? 120_000 : document.hidden ? 60_000 : 15_000), refetchIntervalInBackground: true,
   });
-  const alert = (title: string, body: string, conversationId: string) => {
-    const note = new Notification(title, { body, tag: `chat-${conversationId}` });
-    note.onclick = () => { window.focus(); nav(`/chat/${conversationId}`); note.close(); };
-  };
+  const toast = useToast();
+  const alert = (title: string, body: string, conversationId: string) => showDesktop(title, body, `chat-${conversationId}`, () => nav(`/chat/${conversationId}`));
   useRealtimeEvent((e) => {
     if (!on || !e.type.startsWith('chat.') || e.type === 'chat.typing') return;
     qc.invalidateQueries({ queryKey: ['chat-unread'] });
     const m = e.type === 'chat.message' ? e.message : null;
     // only brand-new messages from others (not edits / reactions), and not for muted chats
     if (!m || m.kind !== 'text' || m.senderId === me?.user.id || m.editedAt || m.deleted || Date.now() - new Date(m.createdAt).getTime() > 60_000) return;
-    if (!document.hidden || !desktopAlertsOn()) return;
     const inbox = qc.getQueryData<any[]>(['chat-inbox']);
     const c = inbox?.find((x) => x.id === e.conversationId);
     if (c?.muted) return;
-    alert(c?.kind === 'group' ? `${m.senderName} in ${c.name}` : m.senderName ?? 'New message', m.text || 'Sent a file', e.conversationId);
+    const title = c?.kind === 'group' ? `${m.senderName} in ${c.name}` : m.senderName ?? 'New message';
+    const body = m.text || 'Sent a file';
+    if (away()) { if (desktopAlertsOn()) alert(title, body, e.conversationId); return; }
+    // looking at the app but not at this chat: a toast that opens it
+    if (window.location.pathname !== `/chat/${e.conversationId}`) toast.action(title, body.length > 120 ? `${body.slice(0, 120)}…` : body, 'Open', () => nav(`/chat/${e.conversationId}`), `chat-${e.conversationId}`);
   });
   const prev = useRef<number | null>(null);
   useEffect(() => {
@@ -54,7 +67,7 @@ export function useChatUnread() {
     if (n === undefined) return;
     const was = prev.current;
     prev.current = n;
-    if (connected || was === null || n <= was || !document.hidden || !desktopAlertsOn()) return;
+    if (connected || was === null || n <= was || !away() || !desktopAlertsOn()) return;
     api.get<any[]>('/chat/conversations').then((list) => {
       const c = list.filter((x) => x.unread > 0 && !x.muted && x.lastMessage && !x.lastMessage.mine).sort((a, b) => +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt))[0];
       if (c) alert(c.kind === 'group' ? `${c.lastMessage.senderName ?? 'New message'} in ${c.name}` : c.name, c.lastMessage.text, c.id);

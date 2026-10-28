@@ -18,7 +18,7 @@ import { fmtDate } from '@/lib/format';
 import { useDebounced, useMediaQuery } from '@/lib/hooks';
 import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
 import { useToast } from '@/lib/toast';
-import { desktopAlertsOn, setDesktopAlerts } from './unread';
+import { canAskDesktop, desktopAlertsOn, setDesktopAlerts } from './unread';
 
 // ----------------------------------------------------------------------------- helpers
 
@@ -143,6 +143,15 @@ function Inbox({ activeId }: { activeId?: string }) {
         <Tooltip content="New chat"><Button size="icon-sm" onClick={() => setCreating('chat')} aria-label="New chat"><MessageSquarePlus /></Button></Tooltip>
       </div>
       <div className="px-4 pb-3"><Input leading={<Search />} placeholder="Search chats and messages…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      {!alerts && canAskDesktop() && (
+        <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl border border-brand/30 bg-brand-soft/60 p-3 text-xs">
+          <Bell className="h-4 w-4 shrink-0 text-brand" /><span className="flex-1">Get desktop notifications for new messages, even when this tab is in the background.</span>
+          <Button size="sm" onClick={toggleAlerts}>Turn on</Button>
+        </div>
+      )}
+      {!alerts && 'Notification' in window && Notification.permission === 'denied' && (
+        <p className="mx-4 mb-3 rounded-xl bg-surface-2 p-3 text-xs text-muted">Desktop notifications are blocked for this site. Allow them from the lock icon next to the address, then reload.</p>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {isLoading ? <div className="space-y-2 px-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />)}</div> : (
           <>

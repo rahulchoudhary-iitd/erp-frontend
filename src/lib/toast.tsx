@@ -12,5 +12,7 @@ export function useToast() {
     error: (e: unknown, fallback = 'Something went wrong') => toast.error(e instanceof Error ? e.message : typeof e === 'string' ? e : fallback),
     info: (t: string, b?: string) => toast.info(t, { description: b }),
     warn: (t: string, b?: string) => toast.warning(t, { description: b }),
+    /** a toast with a button, e.g. "Open" on a new chat message */
+    action: (t: string, b: string | undefined, label: string, onClick: () => void, id?: string) => toast(t, { id, description: b, action: { label, onClick } }),
   };
 }

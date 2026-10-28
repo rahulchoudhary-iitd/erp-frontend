@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { DropdownContent, DropdownItem, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui/menus';
 import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/misc';
-import { desktopAlertsOn, useChatUnread } from '@/features/chat/unread';
+import { away, desktopAlertsOn, showDesktop, useChatUnread } from '@/features/chat/unread';
 import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
 import { useToast } from '@/lib/toast';
 
@@ -80,9 +80,9 @@ function Notifications() {
     count.refetch();
     if (open) list.refetch();
     const n = e.notification ?? {};
-    if (document.hidden) {
+    if (away()) {
       // a mention also arrives as a chat message, which raises its own alert
-      if (desktopAlertsOn() && n.type !== 'chat.mention') { const note = new Notification(n.title ?? 'Notification', { body: n.body ?? undefined, tag: `notif-${n.link ?? n.title}` }); note.onclick = () => { window.focus(); if (n.link) nav(n.link); note.close(); }; }
+      if (desktopAlertsOn() && n.type !== 'chat.mention') showDesktop(n.title ?? 'Notification', n.body ?? undefined, `notif-${n.link ?? n.title}`, () => { if (n.link) nav(n.link); });
     } else if (n.type !== 'chat.mention' || !window.location.pathname.startsWith(n.link ?? '~')) toast.info(n.title ?? 'Notification', n.body ?? undefined);
   });
   const n = count.data?.unread ?? 0;

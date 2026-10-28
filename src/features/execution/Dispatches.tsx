@@ -18,7 +18,7 @@ export default function DispatchesPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const queue = useQuery({ queryKey: ['exec-dispatches'], queryFn: () => api.get<any[]>('/execution/dispatches') });
-  const incoming = useQuery({ queryKey: ['exec-incoming'], queryFn: () => api.get<any[]>('/execution/incoming'), enabled: can('execution.request') });
+  const incoming = useQuery({ queryKey: ['exec-incoming'], queryFn: () => api.get<any[]>('/execution/incoming'), enabled: can('execution.request', 'execution.site_supervisor') });
   const go = useMutation({ mutationFn: (id: string) => api.post(`/execution/dispatches/${id}/dispatch`), onSuccess: () => { toast.success('Marked as dispatched'); qc.invalidateQueries({ queryKey: ['exec-dispatches'] }); qc.invalidateQueries({ queryKey: ['exec-request'] }); }, onError: (e) => toast.error(e) });
   const common = [
     { header: 'Request', accessorKey: 'requestNumber', cell: ({ row: { original: f } }: any) => <Link className="font-mono font-semibold text-brand hover:underline" to={`/execution/requests/${f.requestId}`}>{reqNo(f.requestNumber)}</Link> },
@@ -28,9 +28,9 @@ export default function DispatchesPage() {
   ];
   return (
     <>
-      <PageHeader title="Dispatches" description="Material you have to send, and material on its way to your sites." />
+      <PageHeader title="Dispatches" description="Material you have to send from the stores and sites you run, and material on its way to your sites." />
       <Tabs defaultValue="send">
-        <TabsList><TabsTrigger value="send">To dispatch</TabsTrigger>{can('execution.request') && <TabsTrigger value="incoming">Coming to my sites</TabsTrigger>}</TabsList>
+        <TabsList><TabsTrigger value="send">To dispatch</TabsTrigger>{can('execution.request', 'execution.site_supervisor') && <TabsTrigger value="incoming">Coming to my sites</TabsTrigger>}</TabsList>
         <TabsContent value="send">
           <DataTable loading={queue.isLoading} data={queue.data ?? []} empty={{ icon: Truck, title: 'Nothing to dispatch', description: 'Approved requests that need you to send material appear here.' }}
             columns={[...common, { header: 'Raised', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue(), 'd MMM')}</span> }, { id: 'a', header: '', enableSorting: false, cell: ({ row: { original: f } }: any) => <Button size="sm" loading={go.isPending && go.variables === idOf(f)} onClick={() => go.mutate(idOf(f))}><Truck />Dispatch</Button> }] as any} />

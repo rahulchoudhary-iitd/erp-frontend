@@ -20,7 +20,8 @@ import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { cn } from '@/lib/cn';
-import { BoqPosition, channelLabel, FULFIL_LABEL, LINE_LABEL, LINE_TONE, poNo, REQ_LABEL, reqNo, useExecItems, useExecVendors, useUpload } from './shared';
+import { EXEC_PM, EXEC_PROC, EXEC_SUPERVISOR } from './perms';
+import { BoqPosition, channelLabel, FULFIL_LABEL, LINE_LABEL, LINE_TONE, poNo, REQ_LABEL, reqNo, useExecVendors, useUpload } from './shared';
 
 const due = (f: any) => Math.max(0, f.qty - f.received - (f.closedQty ?? 0));
 
@@ -59,6 +60,7 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
           <Field label="Site"><Combobox value={site} onChange={(v) => { setProjectId(v); setLines([blank]); }} options={mySites.map((s) => ({ value: s.projectId, label: s.name }))} placeholder="Choose site" /></Field>
         )}
         {site && !siteRow?.managerId && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no project manager assigned, so nobody could approve the request. Ask an administrator to assign one in Sites & stock.</p>}
+        {site && !!siteRow?.managerId && !siteRow?.procurementManagerId && <p className="rounded-xl border border-dashed p-4 text-sm text-muted">This site has no procurement manager assigned yet, so level 2 will wait for whoever is assigned later. Ask an administrator to assign one in Sites & stock.</p>}
         {site && !boq.isLoading && !approved && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no approved BOQ yet, so nothing can be requested. Ask for the BOQ to be prepared and approved.</p>}
         {approved && (
           <div className="space-y-2">
@@ -91,7 +93,8 @@ export default function ExecRequestsPage() {
   const { can } = useAuth();
   const nav = useNavigate();
   const [status, setStatus] = useState('');
-  const [awaiting, setAwaiting] = useState<string>(can('execution.approve_pm') && !can('execution.approve_procurement') ? 'pm' : can('execution.approve_procurement') ? 'procurement' : '');
+  const isPm = can(...EXEC_PM), isProc = can(...EXEC_PROC);
+  const [awaiting, setAwaiting] = useState<string>(isPm && !isProc ? 'pm' : isProc ? 'procurement' : '');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const { data, isLoading } = useQuery({ queryKey: ['exec-requests', status, awaiting, page], queryFn: () => api.get('/execution/requests', { status: status || undefined, awaiting: awaiting || undefined, page, limit: 25 }), placeholderData: (p) => p });
@@ -106,14 +109,14 @@ export default function ExecRequestsPage() {
   const pick = (v: string) => { setAwaiting(v === 'all' ? '' : v); setPage(1); };
   return (
     <>
-      <PageHeader title="Site requests" description="What each site needs: approved first by the site's project manager, then by procurement, who decides where it comes from." actions={can('execution.request') && <Button onClick={() => setCreating(true)}><Plus />New request</Button>} />
+      <PageHeader title="Site requests" description="What each site needs: approved first by the site's project manager, then by procurement, who decides where it comes from." actions={can(...EXEC_SUPERVISOR) && <Button onClick={() => setCreating(true)}><Plus />New request</Button>} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        {can('execution.approve_pm', 'execution.approve_procurement') && (
+        {(isPm || isProc) && (
           <Tabs value={awaiting || 'all'} onValueChange={pick}>
             <TabsList>
               <TabsTrigger value="all">All</TabsTrigger>
-              {can('execution.approve_pm') && <TabsTrigger value="pm">Waiting for me (PM)</TabsTrigger>}
-              {can('execution.approve_procurement') && <TabsTrigger value="procurement">Waiting for procurement</TabsTrigger>}
+              {isPm && <TabsTrigger value="pm">Waiting for me (project manager)</TabsTrigger>}
+              {isProc && <TabsTrigger value="procurement">Waiting for me (procurement)</TabsTrigger>}
             </TabsList>
           </Tabs>
         )}
@@ -159,20 +162,21 @@ function AllocateModal({ req, line, onClose }: { req: any; line: any; onClose: (
   const toast = useToast();
   const qc = useQueryClient();
   const { can } = useAuth();
-  const items = useExecItems();
   const vendors = useExecVendors();
   const holders = useQuery({ queryKey: ['exec-holders', line.itemId, req.projectId], queryFn: () => api.get<any[]>(`/execution/items/${line.itemId}/holders`, { except: req.projectId }) });
   const prices = useQuery({ queryKey: ['exec-price-history', line.itemId], queryFn: () => api.get<any[]>(`/execution/items/${line.itemId}/price-history`), enabled: can('execution.procure', 'execution.approve_procurement', 'execution.view_costs') });
-  const [f, setF] = useState<any>({ fromStore: '', localPurchase: '', purchase: '', vendorId: '', rate: '', gstPercent: '18', expectedDate: '', sites: {} as Record<string, string>, types: {} as Record<string, string> });
-  const store = items.data?.find((i) => i.id === line.itemId);
+  const avail = useQuery({ queryKey: ['exec-availability', line.itemId], queryFn: () => api.get<any>('/execution/availability', { itemIds: line.itemId }) });
+  const [f, setF] = useState<any>({ stores: {} as Record<string, string>, localPurchase: '', purchase: '', vendorId: '', rate: '', gstPercent: '18', expectedDate: '', sites: {} as Record<string, string>, types: {} as Record<string, string> });
+  const fromStores = Object.values(f.stores).reduce((a: number, v: any) => a + (+v || 0), 0);
   const borrowed = Object.values(f.sites).reduce((a: number, v: any) => a + (+v || 0), 0);
-  const total = (+f.fromStore || 0) + (+f.localPurchase || 0) + (+f.purchase || 0) + borrowed;
+  const total = fromStores + (+f.localPurchase || 0) + (+f.purchase || 0) + borrowed;
   const max = line.unallocated;
   const buying = +f.purchase > 0;
-  const ok = total > 0 && total <= max + 1e-9 && (!buying || (!!f.vendorId && f.rate !== '' && +f.rate >= 0));
+  const overStore = Object.entries(f.stores).some(([sid, q]) => +(q as string) > (avail.data?.items?.[line.itemId]?.[sid]?.free ?? 0) + 1e-9);
+  const ok = total > 0 && total <= max + 1e-9 && !overStore && (!buying || (!!f.vendorId && f.rate !== '' && +f.rate >= 0));
   const m = useMutation({
     mutationFn: () => api.post(`/execution/requests/${idOf(req)}/lines/${line.id}/allocate`, {
-      fromStore: +f.fromStore || 0, localPurchase: +f.localPurchase || 0, purchase: +f.purchase || 0,
+      stores: Object.entries(f.stores).filter(([, q]) => +(q as string) > 0).map(([storeId, q]) => ({ storeId, qty: +(q as string) })), localPurchase: +f.localPurchase || 0, purchase: +f.purchase || 0,
       ...(buying ? { vendorId: f.vendorId, rate: +f.rate, gstPercent: f.gstPercent === '' ? undefined : +f.gstPercent, expectedDate: f.expectedDate || undefined } : {}),
       siteToSite: Object.entries(f.sites).filter(([, q]) => +(q as string) > 0).map(([siteId, q]) => ({ siteId, qty: +(q as string), transferType: f.types[siteId] === 'loan' ? 'loan' : 'permanent' })),
     }),
@@ -187,7 +191,14 @@ function AllocateModal({ req, line, onClose }: { req: any; line: any; onClose: (
       footer={<><span className={cn('mr-auto text-sm', total > max + 1e-9 ? 'text-bad' : 'text-muted')}>Allocated <b className="tabular text-fg">{num(total)}</b> of {num(max)}</span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!ok} onClick={() => m.mutate()}>Approve</Button></>}>
       <div className="space-y-4">
         {line.boqNow && <div className="rounded-xl bg-surface-2 px-3 py-2"><BoqPosition p={line.boqNow} unit={line.unit} /></div>}
-        {row('From the central store', store ? `${num(store.storeQty)} ${store.unit} in store` : undefined, 'fromStore')}
+        <div className="space-y-2 rounded-xl border p-3"><p className="text-sm font-medium">From a store</p><p className="text-xs text-muted">You decide which store provides it. Its store manager then dispatches.</p>
+          {!avail.data ? <p className="text-xs text-muted">Checking the stores…</p> : !avail.data.stores.length ? <p className="text-xs text-muted">There is no open store.</p> : avail.data.stores.map((st: any) => {
+            const a = avail.data.items?.[line.itemId]?.[st.id] ?? { qty: 0, free: 0 };
+            return (
+              <div key={st.id} className="grid grid-cols-[1fr_8rem] items-center gap-3"><div><p className="text-sm">{st.name}</p><p className="text-xs text-muted">holds {num(a.qty)} {line.unit} · <span className={a.free <= 0 ? 'text-bad' : ''}>{num(a.free)} free</span>{a.qty > a.free ? ` (${num(a.qty - a.free)} promised to other requests)` : ''}</p></div>
+                <Input type="number" min="0" step="any" disabled={a.free <= 0} className={cn(+f.stores[st.id] > a.free + 1e-9 && 'border-bad')} value={f.stores[st.id] ?? ''} onChange={(e) => setF({ ...f, stores: { ...f.stores, [st.id]: e.target.value } })} /></div>
+            );
+          })}</div>
         <div className="space-y-2 rounded-xl border p-3"><p className="text-sm font-medium">From other sites</p><p className="text-xs text-muted">The providing site's project manager approves before it is sent. A loan is returned later; its cost stays with this site while it is out.</p>
           {!holders.data?.length ? <p className="text-xs text-muted">No other site holds this item.</p> : holders.data.map((h) => (
             <div key={h.siteId} className="grid grid-cols-[1fr_8rem_8rem] items-center gap-3"><p className="text-sm">{h.name} <span className="text-xs text-muted">holds {num(h.qty)}</span></p>
@@ -224,11 +235,12 @@ function ReceiveModal({ req, line, onClose }: { req: any; line: any; onClose: ()
   const open = (line.fulfilments ?? []).filter((f: any) => !['cancelled', 'awaiting_provider'].includes(f.status) && due(f) > 1e-9);
   const ready = (f: any) => !['store', 'site'].includes(f.kind) || f.status === 'dispatched';
   const qtyOf = (kind: string) => +(q[(open.find((f: any) => f.kind === kind) ?? {}).id] ?? 0) || 0;
+  const storeLines = open.filter((f: any) => f.kind === 'store').map((f: any) => ({ storeId: f.storeId, qty: +(q[f.id] ?? 0) || 0 })).filter((x: any) => x.qty > 0);
   const local = qtyOf('local') > 0;
   const ok = Object.values(q).some((v) => +v > 0) && (!local || (localAmount !== '' && !!bill));
   const m = useMutation({
     mutationFn: () => api.post(`/execution/requests/${idOf(req)}/lines/${line.id}/receive`, {
-      fromStore: qtyOf('store'), localPurchase: qtyOf('local'), purchase: qtyOf('purchase'),
+      stores: storeLines, localPurchase: qtyOf('local'), purchase: qtyOf('purchase'),
       siteToSite: open.filter((f: any) => f.kind === 'site').map((f: any) => ({ siteId: f.fromSiteId, qty: +(q[f.id] ?? 0) || 0 })).filter((s: any) => s.qty > 0),
       ...(local ? { localAmount: +localAmount, localBill: bill } : {}),
       challanNo: challanNo || undefined, challan: challan ?? undefined,
@@ -277,12 +289,10 @@ export function ReasonModal({ title, description, label = 'Reason', action, dest
 // ----------------------------------------------------------------------------- detail
 export function ExecRequestDetail() {
   const { id } = useParams();
-  const { can, me } = useAuth();
+  const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const { data: r, isLoading } = useQuery({ queryKey: ['exec-request', id], queryFn: () => api.get(`/execution/requests/${id}`) });
-  const queue = useQuery({ queryKey: ['exec-dispatches'], queryFn: () => api.get<any[]>('/execution/dispatches'), enabled: can('execution.request', 'execution.store') });
-  const canDispatch = new Set((queue.data ?? []).map((f) => idOf(f)));
   const [allocating, setAllocating] = useState<string | null>(null);
   const [receiving, setReceiving] = useState<string | null>(null);
   const [pm, setPm] = useState(false);
@@ -290,9 +300,10 @@ export function ExecRequestDetail() {
   const refresh = () => ['exec-request', 'exec-requests', 'exec-dispatches'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
   const act = useMutation({ mutationFn: ({ path, body }: { path: string; body?: any }) => api.post(path, body), onSuccess: refresh, onError: (e) => toast.error(e) });
   if (isLoading || !r) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-64" /></div>;
-  const mine = r.requestedBy === me?.user.id;
-  const isPm = can('execution.approve_pm') && r.managerId === me?.user.id && !mine;
-  const proc = can('execution.approve_procurement') && !mine;
+  // what this person may do comes from the server: their role at THIS site and store, not just their permissions
+  const mine = !!r.can?.receive;
+  const isPm = !!r.can?.pmDecide;
+  const proc = !!r.can?.procurementDecide;
   const costs = can('execution.view_costs');
   const waitingPm = r.lines.filter((l: any) => l.status === 'created').length;
   const lineById = (lid: string | null) => r.lines.find((l: any) => l.id === lid);
@@ -308,6 +319,7 @@ export function ExecRequestDetail() {
         <Fact label="Last activity">{fmtDateTime(r.history?.[r.history.length - 1]?.at ?? r.updatedAt)}</Fact>
         <Fact label="Site supervisor">{r.supervisorName ?? 'Unassigned'}</Fact>
         <Fact label="Project manager (level 1)">{r.managerName ?? 'Unassigned'}</Fact>
+        <Fact label="Procurement manager (level 2)">{r.procurementManagerName ?? 'Unassigned'}</Fact>
         <Fact label="Lines">{count('created')} with PM · {count('pm_approved')} with procurement · {count('approved')} in progress · {count('received')} received · {count('rejected', 'cancelled')} closed</Fact>
         <Fact label="Quantity asked">{r.lines.map((l: any) => `${num(l.qty)} ${l.unit}`).join(', ')}</Fact>
       </Card>
@@ -326,7 +338,7 @@ export function ExecRequestDetail() {
               <StatusBadge status={LINE_TONE[l.status]} label={LINE_LABEL[l.status]} />
               {l.status === 'pm_approved' && proc && <><Button size="sm" variant="outline" className="text-bad" onClick={() => setReason({ kind: 'reject', line: l })}><X />Reject</Button><Button size="sm" onClick={() => setAllocating(l.id)}><Check />Approve & allocate</Button></>}
               {l.status === 'approved' && proc && l.unallocated > 1e-9 && <><Button size="sm" variant="outline" onClick={() => setReason({ kind: 'short', line: l })}><Scissors />Close short</Button><Button size="sm" onClick={() => setAllocating(l.id)}>Allocate {num(l.unallocated)} more</Button></>}
-              {l.status === 'created' && mine && <Button size="sm" variant="ghost" onClick={() => act.mutate({ path: `/execution/requests/${id}/lines/${l.id}/cancel` })}>Cancel</Button>}
+              {l.status === 'created' && r.can?.cancel && <Button size="sm" variant="ghost" onClick={() => act.mutate({ path: `/execution/requests/${id}/lines/${l.id}/cancel` })}>Cancel</Button>}
               {l.status === 'approved' && mine && <Button size="sm" onClick={() => setReceiving(l.id)}><PackageCheck />Receive</Button>}
             </div>
             <div className="space-y-0.5 border-b px-5 py-2 text-xs text-muted empty:hidden">
@@ -345,7 +357,7 @@ export function ExecRequestDetail() {
                     {f.poId && <> · <Link className="font-mono text-brand hover:underline" to={`/execution/pos/${f.poId}`}>View PO</Link></>}</p>
                 </div>
                 <div><Progress value={(f.received / f.qty) * 100} /><p className="mt-1 text-xs text-muted tabular">{num(f.received)} / {num(f.qty)} received</p></div>
-                <div className="flex justify-end">{f.status === 'created' && canDispatch.has(f.id) ? <Button size="sm" variant="outline" onClick={() => act.mutate({ path: `/execution/dispatches/${f.id}/dispatch` })}><Truck />Dispatch</Button> : <StatusBadge status={f.status === 'awaiting_provider' ? 'pending_approval' : f.status} label={FULFIL_LABEL[f.status]} />}</div>
+                <div className="flex justify-end">{f.status === 'created' && f.canDispatch ? <Button size="sm" variant="outline" onClick={() => act.mutate({ path: `/execution/dispatches/${f.id}/dispatch` })}><Truck />Dispatch</Button> : <StatusBadge status={f.status === 'awaiting_provider' ? 'pending_approval' : f.status} label={FULFIL_LABEL[f.status]} />}</div>
                 {(f.providerDecidedByName || f.dispatchedByName || f.receipts?.length > 0) && <div className="space-y-0.5 text-xs text-muted sm:col-span-3">
                   {f.providerDecidedByName && <p>Approved by {f.fromSiteName}'s project manager <b className="font-medium text-fg">{f.providerDecidedByName}</b> · {fmtDateTime(f.providerDecidedAt)}</p>}
                   {f.dispatchedByName && <p>Dispatched by <b className="font-medium text-fg">{f.dispatchedByName}</b> · {fmtDateTime(f.dispatchedAt)}</p>}

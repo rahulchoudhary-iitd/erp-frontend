@@ -61,7 +61,7 @@ function DecideModal({ loan, as, onClose }: { loan: any; as: 'provider' | 'procu
 
 /** Material lent between sites: quantity and cost sit with the borrower until returned or made permanent. */
 export default function LoansPage() {
-  const { can, me } = useAuth();
+  const { can } = useAuth();
   const [status, setStatus] = useState('open');
   const [action, setAction] = useState<Action | null>(null);
   const [deciding, setDeciding] = useState<{ loan: any; as: 'provider' | 'procurement' } | null>(null);
@@ -77,23 +77,18 @@ export default function LoansPage() {
     if (l) { setOpen(l); if (l.status !== status && status) setStatus(l.status); }
     setSp({}, { replace: true });
   }, [want, all.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  const sites = useQuery({ queryKey: ['exec-sites', true], queryFn: () => api.get<any[]>('/execution/sites', { mine: true }) });
-  const uid = me?.user.id;
-  const site = (pid: string) => sites.data?.find((s) => s.projectId === pid);
-  const supervises = (pid: string) => site(pid)?.supervisorId === uid;
-  const manages = (pid: string) => site(pid)?.managerId === uid;
   const costs = can('execution.view_costs');
+  // what this person may do with each loan comes from the server (their role at the lending / borrowing site)
   const actions = (l: any) => {
     if (l.status !== 'open') return null;
     const r = l.permanentRequest;
+    const c = l.can ?? {};
     const out: React.ReactNode[] = [];
-    if (supervises(l.toProjectId) && l.outstanding - l.returningQty - (r?.qty ?? 0) > 1e-9) out.push(<Button key="s" size="sm" variant="outline" onClick={() => setAction({ kind: 'send', loan: l })}><Undo2 />Send back</Button>);
-    if (supervises(l.fromProjectId) && l.returningQty > 1e-9) out.push(<Button key="r" size="sm" onClick={() => setAction({ kind: 'receive', loan: l })}><PackageCheck />Receive back</Button>);
-    if (!r && (supervises(l.toProjectId) || manages(l.toProjectId) || can('execution.approve_procurement')) && l.outstanding - l.returningQty > 1e-9) out.push(<Button key="p" size="sm" variant="ghost" onClick={() => setAction({ kind: 'permanent', loan: l })}><Stamp />Keep for good</Button>);
-    if (r && r.requestedBy !== uid) {
-      if (!r.providerApprovedBy && can('execution.approve_pm') && manages(l.fromProjectId) && r.procurementApprovedBy !== uid) out.push(<Button key="dp" size="sm" onClick={() => setDeciding({ loan: l, as: 'provider' })}>Decide as lender PM</Button>);
-      if (!r.procurementApprovedBy && can('execution.approve_procurement') && r.providerApprovedBy !== uid) out.push(<Button key="dq" size="sm" onClick={() => setDeciding({ loan: l, as: 'procurement' })}>Decide as procurement</Button>);
-    }
+    if (c.sendBack && l.outstanding - l.returningQty - (r?.qty ?? 0) > 1e-9) out.push(<Button key="s" size="sm" variant="outline" onClick={() => setAction({ kind: 'send', loan: l })}><Undo2 />Send back</Button>);
+    if (c.receiveBack && l.returningQty > 1e-9) out.push(<Button key="r" size="sm" onClick={() => setAction({ kind: 'receive', loan: l })}><PackageCheck />Receive back</Button>);
+    if (c.ask && l.outstanding - l.returningQty > 1e-9) out.push(<Button key="p" size="sm" variant="ghost" onClick={() => setAction({ kind: 'permanent', loan: l })}><Stamp />Keep for good</Button>);
+    if (c.decideAsLender) out.push(<Button key="dp" size="sm" onClick={() => setDeciding({ loan: l, as: 'provider' })}>Decide as lender PM</Button>);
+    if (c.decideAsProcurement) out.push(<Button key="dq" size="sm" onClick={() => setDeciding({ loan: l, as: 'procurement' })}>Decide as procurement</Button>);
     return <div className="flex flex-wrap justify-end gap-1" onClick={(e) => e.stopPropagation()}>{out}</div>;
   };
   return (

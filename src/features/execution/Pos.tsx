@@ -18,7 +18,8 @@ import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { ReasonModal } from './Requests';
-import { ExecItemPicker, PO_LABEL, poNo, reqNo, useExecVendors, useUpload } from './shared';
+import { ExecItemPicker, PO_LABEL, poNo, reqNo, useExecStores, useExecVendors, useUpload } from './shared';
+import { EXEC_PROC } from './perms';
 
 const OPEN = ['approved', 'partially_received'];
 
@@ -27,24 +28,26 @@ function NewPo({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const vendors = useExecVendors();
+  const { options: storeOptions } = useExecStores();
   const blank = { itemId: '', unit: '', qty: '', rate: '', gstPercent: '18' };
-  const [f, setF] = useState({ vendorId: '', expectedDate: '', terms: '', notes: '' });
+  const [f, setF] = useState({ vendorId: '', storeId: '', expectedDate: '', terms: '', notes: '' });
   const [lines, setLines] = useState<any[]>([blank]);
   const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const filled = lines.filter((l) => l.itemId);
-  const ok = !!f.vendorId && filled.length > 0 && filled.every((l) => +l.qty > 0 && l.rate !== '' && +l.rate >= 0) && new Set(filled.map((l) => l.itemId)).size === filled.length;
+  const ok = !!f.vendorId && (storeOptions.length < 2 || !!f.storeId) && filled.length > 0 && filled.every((l) => +l.qty > 0 && l.rate !== '' && +l.rate >= 0) && new Set(filled.map((l) => l.itemId)).size === filled.length;
   const sub = filled.reduce((a, l) => a + (+l.qty || 0) * (+l.rate || 0), 0);
   const gst = filled.reduce((a, l) => a + (+l.qty || 0) * (+l.rate || 0) * ((+l.gstPercent || 0) / 100), 0);
   const m = useMutation({
-    mutationFn: () => api.post('/execution/pos', { vendorId: f.vendorId, expectedDate: f.expectedDate || undefined, terms: f.terms || undefined, notes: f.notes || undefined, lines: filled.map((l) => ({ itemId: l.itemId, qty: +l.qty, rate: +l.rate, gstPercent: l.gstPercent === '' ? undefined : +l.gstPercent })) }),
+    mutationFn: () => api.post('/execution/pos', { vendorId: f.vendorId, storeId: f.storeId || undefined, expectedDate: f.expectedDate || undefined, terms: f.terms || undefined, notes: f.notes || undefined, lines: filled.map((l) => ({ itemId: l.itemId, qty: +l.qty, rate: +l.rate, gstPercent: l.gstPercent === '' ? undefined : +l.gstPercent })) }),
     onSuccess: (po) => { toast.success('PO raised - waiting for approval'); qc.invalidateQueries({ queryKey: ['exec-pos'] }); onClose(); nav(`/execution/pos/${idOf(po)}`); }, onError: (e) => toast.error(e),
   });
   return (
-    <Modal open onOpenChange={(o) => !o && onClose()} size="xl" title="Purchase order for the central store" description="Every line needs its price. Procurement approves it (not the person who raised it); the store receives it through GRNs."
+    <Modal open onOpenChange={(o) => !o && onClose()} size="xl" title="Purchase order for a store" description="Every line needs its price. A procurement manager other than you approves it; the store's manager receives it through GRNs."
       footer={<><span className="mr-auto text-sm text-muted">{money(sub)} + GST {money(gst)} = <b className="text-fg">{money(sub + gst)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!ok} onClick={() => m.mutate()}>Raise PO</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Vendor" required><Select value={f.vendorId} onChange={(v) => setF({ ...f, vendorId: v })} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: idOf(v), label: v.name }))} placeholder="Choose vendor" /></Field>
+          {storeOptions.length > 1 && <Field label="Deliver to store" required hint="The store whose manager will receive it"><Select value={f.storeId} onChange={(v) => setF({ ...f, storeId: v })} options={storeOptions} placeholder="Choose store" /></Field>}
           <Field label="Expected delivery"><Input type="date" value={f.expectedDate} onChange={(e) => setF({ ...f, expectedDate: e.target.value })} /></Field>
         </div>
         <div className="space-y-2">
@@ -77,7 +80,7 @@ export default function PosPage() {
   const { data, isLoading } = useQuery({ queryKey: ['exec-pos', status, deliverTo, page], queryFn: () => api.get('/execution/pos', { status: status || undefined, deliverTo: deliverTo || undefined, page, limit: 25 }), placeholderData: (p) => p });
   return (
     <>
-      <PageHeader title="Purchase orders" description="Priced orders to vendors: for the central store, or straight to a site from a request." actions={can('execution.procure') && <Button onClick={() => setCreating(true)}><Plus />PO for the store</Button>} />
+      <PageHeader title="Purchase orders" description="Priced orders to vendors: for a store, or straight to a site from a request." actions={can('execution.procure') && <Button onClick={() => setCreating(true)}><Plus />PO for the store</Button>} />
       <div className="mb-4 flex flex-wrap gap-3">
         <div className="w-48"><Select allowEmpty emptyLabel="Any status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={[{ value: 'open', label: 'Open' }, ...Object.entries(PO_LABEL).map(([value, label]) => ({ value, label }))]} /></div>
         <div className="w-44"><Select allowEmpty emptyLabel="Store and sites" value={deliverTo} onChange={(v) => { setDeliverTo(v); setPage(1); }} options={[{ value: 'store', label: 'For the store' }, { value: 'site', label: 'For sites' }]} /></div>
@@ -131,7 +134,7 @@ function GrnModal({ po, onClose }: { po: any; onClose: () => void }) {
 
 export function PoDetail() {
   const { id } = useParams();
-  const { can, me } = useAuth();
+  const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const { data: po, isLoading } = useQuery({ queryKey: ['exec-po', id], queryFn: () => api.get(`/execution/pos/${id}`) });
@@ -144,23 +147,23 @@ export function PoDetail() {
   const prices = po.pricesVisible;
   const open = OPEN.includes(po.status);
   const nothingIn = po.lines.every((l: any) => !l.receivedQty);
-  const canCancel = ['pending_approval', 'approved'].includes(po.status) && nothingIn && (po.createdBy === me?.user.id || can('execution.approve_procurement'));
-  const canClose = open && can('execution.procure', 'execution.approve_procurement');
+  const canCancel = ['pending_approval', 'approved'].includes(po.status) && nothingIn && !!po.can?.cancel;
+  const canClose = open && !!po.can?.close;
   return (
     <>
       {up.input}
       <PageHeader back={<Link to="/execution/pos" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Purchase orders</Link>}
         title={<span className="flex items-center gap-3">{poNo(po.number)}<StatusBadge status={po.status} label={PO_LABEL[po.status]} /></span>}
-        description={`${po.vendorName} · ${po.deliverTo === 'store' ? 'for the central store' : `delivered to ${po.projectName}`}`}
+        description={`${po.vendorName} · ${po.deliverTo === 'store' ? `for ${po.storeName ?? 'the store'}` : `delivered to ${po.projectName}`}`}
         actions={<>
-          {po.status === 'pending_approval' && can('execution.approve_procurement') && po.createdBy !== me?.user.id && <><Button variant="outline" className="text-bad" onClick={() => setReason({ kind: 'reject' })}><X />Reject</Button><Button loading={act.isPending} onClick={() => act.mutate({ path: `/execution/pos/${id}/decision`, body: { approve: true } })}><Check />Approve</Button></>}
-          {open && po.deliverTo === 'store' && can('execution.store') && <Button onClick={() => setGrn(true)}><PackageCheck />Receive (GRN)</Button>}
-          {can('execution.procure', 'execution.store', 'execution.approve_procurement') && <Button variant="outline" loading={up.busy} onClick={up.pick}><Paperclip />Attach</Button>}
+          {po.can?.decide && <><Button variant="outline" className="text-bad" onClick={() => setReason({ kind: 'reject' })}><X />Reject</Button><Button loading={act.isPending} onClick={() => act.mutate({ path: `/execution/pos/${id}/decision`, body: { approve: true } })}><Check />Approve</Button></>}
+          {po.can?.receive && <Button onClick={() => setGrn(true)}><PackageCheck />Receive (GRN)</Button>}
+          {can('execution.procure', 'execution.store', 'execution.store_manager', ...EXEC_PROC) && <Button variant="outline" loading={up.busy} onClick={up.pick}><Paperclip />Attach</Button>}
           {canCancel && <Button variant="ghost" className="text-bad" onClick={() => setReason({ kind: 'cancel' })}><Ban />Cancel PO</Button>}
         </>} />
       <Card className="mb-5 grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
         <Fact label="Vendor">{po.vendorName}</Fact>
-        <Fact label="Deliver to">{po.deliverTo === 'store' ? 'Central store' : <Link className="text-brand hover:underline" to={`/execution/sites/${po.projectId}`}>{po.projectName}</Link>}</Fact>
+        <Fact label="Deliver to">{po.deliverTo === 'store' ? po.storeName ?? 'Central store' : <Link className="text-brand hover:underline" to={`/execution/sites/${po.projectId}`}>{po.projectName}</Link>}</Fact>
         <Fact label="Raised by">{po.createdByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(po.createdAt)}</span></Fact>
         <Fact label="Approved by">{po.approvedByName ?? '—'}{po.approvedAt && <span className="block text-xs font-normal text-muted">{fmtDateTime(po.approvedAt)}</span>}</Fact>
         <Fact label="Expected">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>

@@ -13,12 +13,19 @@ import { fmtDateTime, num } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
 import { useToast } from '@/lib/toast';
 
-export interface ExecItem { id: string; name: string; unit: string; group?: string; storeQty: number; reorderLevel?: number | null; active: boolean; low: boolean; storeValue?: number; avgCost?: number }
+export interface ExecItem { id: string; name: string; unit: string; group?: string; storeQty: number; stores?: Array<{ storeId: string; name: string; qty: number; value?: number }>; reorderLevel?: number | null; active: boolean; low: boolean; storeValue?: number; avgCost?: number }
 
 export { EXEC_VIEW } from './perms';
 
 export const useExecItems = (includeInactive = false) =>
   useQuery({ queryKey: ['exec-items', includeInactive], queryFn: () => api.get<ExecItem[]>('/execution/items', { includeInactive }), staleTime: 30_000 });
+
+/** Stores with their manager and what they hold; `mine` marks the ones the person runs. */
+export const useExecStores = (enabled = true) => {
+  const q = useQuery({ queryKey: ['exec-stores'], queryFn: () => api.get<any[]>('/execution/stores'), staleTime: 30_000, enabled });
+  const stores = (q.data ?? []).filter((s) => s.active);
+  return { ...q, stores, options: stores.map((s) => ({ value: s.id, label: s.name })) };
+};
 
 export const useExecVendors = () => useQuery({ queryKey: ['exec-vendors'], queryFn: () => api.get<any[]>('/execution/vendors'), staleTime: 60_000 });
 
@@ -31,7 +38,7 @@ export function ExecItemPicker({ value, onChange, placeholder = 'Find an item…
 export const LINE_LABEL: Record<string, string> = { created: 'Awaiting project manager', pm_approved: 'Awaiting procurement', approved: 'Approved', rejected: 'Not approved', cancelled: 'Cancelled', received: 'Received' };
 export const LINE_TONE: Record<string, string> = { created: 'pending', pm_approved: 'pending_approval', approved: 'approved', rejected: 'rejected', cancelled: 'cancelled', received: 'received' };
 export const REQ_LABEL: Record<string, string> = { pending: 'Pending', approved: 'In progress', received: 'Received', closed: 'Closed' };
-export const channelLabel = (f: any) => (f.kind === 'store' ? 'Central store' : f.kind === 'site' ? `Site: ${f.fromSiteName}${f.transferType === 'loan' ? ' (loan)' : ''}` : f.kind === 'local' ? 'Bought locally by the site' : 'Vendor purchase');
+export const channelLabel = (f: any) => (f.kind === 'store' ? f.storeName ?? 'Central store' : f.kind === 'site' ? `Site: ${f.fromSiteName}${f.transferType === 'loan' ? ' (loan)' : ''}` : f.kind === 'local' ? 'Bought locally by the site' : 'Vendor purchase');
 const pad = (p: string) => (n: number) => `${p}-${String(n).padStart(4, '0')}`;
 export const reqNo = pad('SR');
 export const poNo = pad('PO');
@@ -82,14 +89,16 @@ const refLink = (t: any) => {
 /** The stock trail of the central store or of one site: every receipt, issue, loan, return and count, newest first. */
 export function TxnTable({ scope, projectId }: { scope: 'store' | 'site'; projectId?: string }) {
   const [q, setQ] = useState('');
+  const [storeId, setStoreId] = useState('');
+  const { stores } = useExecStores(scope === 'store');
   const dq = useDebounced(q);
   const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const { data, isLoading } = useQuery({
-    queryKey: ['exec-txns', scope, projectId, dq, type, from, to, page],
-    queryFn: () => api.get('/execution/transactions', { scope, projectId, q: dq || undefined, type: type || undefined, from: from || undefined, to: to || undefined, page, limit: 25 }),
+    queryKey: ['exec-txns', scope, projectId, storeId, dq, type, from, to, page],
+    queryFn: () => api.get('/execution/transactions', { scope, projectId, storeId: storeId || undefined, q: dq || undefined, type: type || undefined, from: from || undefined, to: to || undefined, page, limit: 25 }),
     placeholderData: (p) => p,
   });
   const reset = (fn: () => void) => { fn(); setPage(1); };
@@ -97,6 +106,7 @@ export function TxnTable({ scope, projectId }: { scope: 'store' | 'site'; projec
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
+        {scope === 'store' && stores.length > 1 && <div className="w-48"><Select allowEmpty emptyLabel="All stores" placeholder="All stores" value={storeId} onChange={(v) => reset(() => setStoreId(v))} options={stores.map((s) => ({ value: s.id, label: s.name }))} /></div>}
         <div className="w-56"><Input leading={<Search />} placeholder="Search item…" value={q} onChange={(e) => reset(() => setQ(e.target.value))} /></div>
         <div className="w-52"><Select allowEmpty emptyLabel="Every kind" value={type} onChange={(v) => reset(() => setType(v))} options={types.map((t) => ({ value: t, label: TXN_LABEL[t] }))} /></div>
         <label className="flex items-center gap-2 text-sm text-muted">From<Input className="h-9 w-40" type="date" value={from} onChange={(e) => reset(() => setFrom(e.target.value))} /></label>
@@ -105,7 +115,7 @@ export function TxnTable({ scope, projectId }: { scope: 'store' | 'site'; projec
       <DataTable loading={isLoading} data={data?.items} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ title: 'No stock movements yet', description: 'Every receipt, issue, loan, return and count shows up here.' }}
         columns={[
           { header: 'When', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="whitespace-nowrap text-muted">{fmtDateTime(getValue())}</span> },
-          { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: t } }: any) => <div><p className="font-medium">{t.itemName}</p>{scope === 'store' && t.siteName && <p className="text-xs text-muted">{t.siteName}</p>}</div> },
+          { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: t } }: any) => <div><p className="font-medium">{t.itemName}</p>{scope === 'store' && <p className="text-xs text-muted">{[t.storeName, t.siteName].filter(Boolean).join(' · ')}</p>}</div> },
           { header: 'Movement', accessorKey: 'type', cell: ({ row: { original: t } }: any) => <div><Badge tone={t.qtyDelta > 0 ? 'ok' : 'warn'}>{t.qtyDelta > 0 ? <ArrowDownLeft className="h-3 w-3" /> : <ArrowUpRight className="h-3 w-3" />}{TXN_LABEL[t.type] ?? t.type}</Badge>{t.counterparty && <p className="mt-0.5 text-xs text-muted">{t.qtyDelta > 0 ? 'from' : 'to'} {t.counterparty}</p>}</div> },
           { header: 'Qty', accessorKey: 'qtyDelta', meta: { className: 'text-right' }, cell: ({ row: { original: t } }: any) => <span className={cn('tabular font-semibold', t.qtyDelta > 0 ? 'text-ok' : 'text-bad')}>{t.qtyDelta > 0 ? '+' : ''}{num(t.qtyDelta)} <span className="text-xs font-normal text-muted">{t.unit}</span></span> },
           { header: 'Balance', accessorKey: 'runningQty', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular text-muted">{num(getValue())}</span> },

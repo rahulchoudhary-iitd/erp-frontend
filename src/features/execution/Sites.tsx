@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { HardHat, UserCog } from 'lucide-react';
+import { AlertTriangle, HardHat, UserCog } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,7 @@ import { PageHeader, Skeleton } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { money, num } from '@/lib/format';
-import { usePeople } from '@/lib/queries';
+import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/lib/toast';
 import { BoqTab } from './Boq';
 import { AnalysisTab } from './BoqAnalysis';
@@ -48,7 +48,7 @@ export function SiteDetail() {
   return (
     <>
       <PageHeader back={<Link to="/execution" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Sites & stock</Link>} title={site?.name ?? 'Site'}
-        description={site ? `Supervisor: ${site.supervisor?.name ?? 'unassigned'} · Project manager: ${site.manager?.name ?? 'unassigned'}` : undefined}
+        description={site ? `Supervisor: ${site.supervisor?.name ?? 'unassigned'} · Project manager: ${site.manager?.name ?? 'unassigned'} · Procurement manager: ${site.procurementManager?.name ?? 'unassigned'}` : undefined}
         actions={<Button variant="outline" asChild><Link to={`/execution/work-orders?projectId=${projectId}`}>Work orders</Link></Button>} />
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
         <TabsList>
@@ -73,15 +73,23 @@ export function SiteDetail() {
 function AssignModal({ site, onClose }: { site: any | null; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const { options } = usePeople();
-  const [f, setF] = useState({ supervisorId: site?.supervisorId ?? '', managerId: site?.managerId ?? '' });
-  const m = useMutation({ mutationFn: () => api.put(`/execution/sites/${site.projectId}/assignment`, { supervisorId: f.supervisorId || null, managerId: f.managerId || null }), onSuccess: () => { toast.success('Assignment saved'); qc.invalidateQueries({ queryKey: ['exec-sites'] }); onClose(); }, onError: (e) => toast.error(e) });
+  // only people whose role says they can do the job are offered
+  const eligible = (role: string) => useQuery({ queryKey: ['exec-eligible', role], queryFn: () => api.get<any[]>('/execution/eligible', { role }), staleTime: 30_000 });
+  const opts = (q: { data?: any[] }, current?: string | null, currentName?: string) => {
+    const o = (q.data ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.designation ?? undefined }));
+    if (current && !o.some((x) => x.value === current)) o.unshift({ value: current, label: `${currentName ?? 'Current'} (not eligible any more)`, hint: undefined });
+    return o;
+  };
+  const sup = eligible('supervisor'), pm = eligible('project_manager'), proc = eligible('procurement_manager');
+  const [f, setF] = useState({ supervisorId: site?.supervisorId ?? '', managerId: site?.managerId ?? '', procurementManagerId: site?.procurementManagerId ?? '' });
+  const m = useMutation({ mutationFn: () => api.put(`/execution/sites/${site.projectId}/assignment`, { supervisorId: f.supervisorId || null, managerId: f.managerId || null, procurementManagerId: f.procurementManagerId || null }), onSuccess: () => { toast.success('Assignment saved'); qc.invalidateQueries({ queryKey: ['exec-sites'] }); onClose(); }, onError: (e) => toast.error(e) });
   return (
-    <Modal open={!!site} onOpenChange={(o) => !o && onClose()} title={`Assign people to ${site?.name ?? ''}`} description="The site supervisor raises requests and receives material. The project manager oversees the site."
+    <Modal open={!!site} onOpenChange={(o) => !o && onClose()} title={`Assign people to ${site?.name ?? ''}`} description="Each person must have the matching “Can be a …” permission in their role."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} onClick={() => m.mutate()}>Save</Button></>}>
       <div className="space-y-4">
-        <Field label="Site supervisor"><Combobox clearable value={f.supervisorId} onChange={(v) => setF({ ...f, supervisorId: v })} options={options} placeholder="Unassigned" /></Field>
-        <Field label="Project manager"><Combobox clearable value={f.managerId} onChange={(v) => setF({ ...f, managerId: v })} options={options} placeholder="Unassigned" /></Field>
+        <Field label="Site supervisor" hint="Raises the site's material requests and receives what arrives."><Combobox clearable value={f.supervisorId} onChange={(v) => setF({ ...f, supervisorId: v })} options={opts(sup, site?.supervisorId, site?.supervisor?.name)} placeholder="Unassigned" /></Field>
+        <Field label="Project manager (level 1)" hint="Approves the site's requests first. A request cannot be raised without one."><Combobox clearable value={f.managerId} onChange={(v) => setF({ ...f, managerId: v })} options={opts(pm, site?.managerId, site?.manager?.name)} placeholder="Unassigned" /></Field>
+        <Field label="Procurement manager (level 2)" hint="Approves next and decides how, and from which store, each request is provided."><Combobox clearable value={f.procurementManagerId} onChange={(v) => setF({ ...f, procurementManagerId: v })} options={opts(proc, site?.procurementManagerId, site?.procurementManager?.name)} placeholder="Unassigned" /></Field>
       </div>
     </Modal>
   );
@@ -97,6 +105,7 @@ export default function SitesPage() {
     { header: 'Site', accessorKey: 'name', cell: ({ row: { original: s } }: any) => <div><p className="font-medium">{s.name}</p><p className="text-xs text-muted">{s.code}</p></div> },
     { header: 'Supervisor', accessorFn: (s: any) => s.supervisor?.name ?? '', cell: ({ row: { original: s } }: any) => s.supervisor ? <span className={s.supervisorId === me?.user.id ? 'font-medium text-brand' : ''}>{s.supervisor.name}{s.supervisorId === me?.user.id ? ' (you)' : ''}</span> : <span className="text-muted">Unassigned</span> },
     { header: 'Project manager', accessorFn: (s: any) => s.manager?.name ?? '', cell: ({ row: { original: s } }: any) => s.manager?.name ?? <span className="text-muted">Unassigned</span> },
+    { header: 'Procurement manager', accessorFn: (s: any) => s.procurementManager?.name ?? '', cell: ({ row: { original: s } }: any) => s.procurementManager ? <span className={s.procurementManagerId === me?.user.id ? 'font-medium text-brand' : ''}>{s.procurementManager.name}{s.procurementManagerId === me?.user.id ? ' (you)' : ''}</span> : <Badge tone="warn"><AlertTriangle className="h-3 w-3" />Unassigned</Badge> },
     { header: 'Items on site', accessorKey: 'stockedItems', cell: ({ getValue }: any) => <span className="tabular">{getValue()}</span> },
     { id: 'a', header: '', enableSorting: false, cell: ({ row: { original: s } }: any) => can('execution.assign') ? <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setAssign(s); }}><UserCog />Assign</Button> : null },
   ];

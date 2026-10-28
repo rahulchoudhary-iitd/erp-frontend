@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, tokens } from './api';
+import { disablePush } from './push';
 import { setLocaleDefaults } from './format';
 import { applyBrand } from './theme';
 
@@ -67,6 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await qc.invalidateQueries({ queryKey: ['bootstrap'] });
       },
       async logout() {
+        // the next person on this browser must not get this person's notifications
+        await disablePush().catch(() => undefined);
         const t = tokens.get();
         tokens.set(null);
         setHasToken(false);

@@ -18,7 +18,8 @@ import { cn } from '@/lib/cn';
 import { ago, fmtDateTime } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { NotificationSettings } from './NotificationSettings';
 
 // ----------------------------------------------------------------------------------- departments
 export function DepartmentsPage() {
@@ -153,9 +154,15 @@ export function NotificationsPage() {
   const [page, setPage] = useState(1);
   const { data, isLoading } = useQuery({ queryKey: ['notifications', 'page', unread, page], queryFn: () => api.get('/notifications', { unread, page, limit: 30 }), placeholderData: (p) => p });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['notifications'] }); qc.invalidateQueries({ queryKey: ['notif-count'] }); };
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get('tab') === 'settings' ? 'settings' : 'inbox';
   return (
     <>
-      <PageHeader title="Notifications" actions={<><Button variant={unread ? 'soft' : 'outline'} onClick={() => { setUnread(!unread); setPage(1); }}>Unread only</Button><Button variant="outline" onClick={async () => { await api.post('/notifications/read-all'); refresh(); }}>Mark all read</Button></>} />
+      <PageHeader title="Notifications" actions={tab === 'inbox' && <><Button variant={unread ? 'soft' : 'outline'} onClick={() => { setUnread(!unread); setPage(1); }}>Unread only</Button><Button variant="outline" onClick={async () => { await api.post('/notifications/read-all'); refresh(); }}>Mark all read</Button></>} />
+      <Tabs value={tab} onValueChange={(v) => setSp(v === 'settings' ? { tab: 'settings' } : {}, { replace: true })}>
+        <TabsList><TabsTrigger value="inbox">All notifications</TabsTrigger><TabsTrigger value="settings">Settings</TabsTrigger></TabsList>
+        <TabsContent value="settings"><NotificationSettings /></TabsContent>
+        <TabsContent value="inbox">
       <Card className="divide-y overflow-hidden">
         {isLoading ? [0, 1, 2, 3].map((i) => <div key={i} className="p-4"><Skeleton className="h-10" /></div>) : !data?.items?.length ? <EmptyState icon={Bell} title="Nothing to show" description="You're all caught up." /> : data.items.map((n: any) => (
           <button key={idOf(n)} onClick={async () => { await api.post(`/notifications/${idOf(n)}/read`); refresh(); if (n.link) nav(n.link); }} className={cn('flex w-full gap-4 px-5 py-4 text-left hover:bg-surface-2/60', !n.readAt && 'bg-brand-soft/30')}>
@@ -166,6 +173,8 @@ export function NotificationsPage() {
         ))}
       </Card>
       {data && data.total > 30 && <div className="mt-4 flex justify-center gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button><Button variant="outline" size="sm" disabled={page * 30 >= data.total} onClick={() => setPage(page + 1)}>Next</Button></div>}
+        </TabsContent>
+      </Tabs>
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, PackageCheck, Repeat, Stamp, Undo2, X } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
@@ -67,6 +67,16 @@ export default function LoansPage() {
   const [deciding, setDeciding] = useState<{ loan: any; as: 'provider' | 'procurement' } | null>(null);
   const [open, setOpen] = useState<any | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ['exec-loans', status], queryFn: () => api.get<any[]>('/execution/loans', { status: status || undefined }) });
+  // a notification link opens the loan straight away (?open=<id>), whatever its status
+  const [sp, setSp] = useSearchParams();
+  const want = sp.get('open');
+  const all = useQuery({ queryKey: ['exec-loans', ''], queryFn: () => api.get<any[]>('/execution/loans'), enabled: !!want });
+  useEffect(() => {
+    if (!want || !all.data) return;
+    const l = all.data.find((x) => x.id === want);
+    if (l) { setOpen(l); if (l.status !== status && status) setStatus(l.status); }
+    setSp({}, { replace: true });
+  }, [want, all.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const sites = useQuery({ queryKey: ['exec-sites', true], queryFn: () => api.get<any[]>('/execution/sites', { mine: true }) });
   const uid = me?.user.id;
   const site = (pid: string) => sites.data?.find((s) => s.projectId === pid);

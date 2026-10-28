@@ -15,7 +15,9 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { DropdownContent, DropdownItem, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui/menus';
 import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/misc';
-import { away, desktopAlertsOn, showDesktop, useChatUnread } from '@/features/chat/unread';
+import { useChatUnread } from '@/features/chat/unread';
+import { away, desktopAlertsOn, showDesktop } from '@/lib/alerts';
+import { enablePush, registerWorker } from '@/lib/push';
 import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
 import { useToast } from '@/lib/toast';
 
@@ -67,6 +69,8 @@ function Sidebar({ nav, collapsed, onNavigate, badges = {} }: { nav: NavItem[]; 
   );
 }
 
+const CATEGORY_LABEL: Record<string, string> = { chat: 'Chat', execution: 'Site execution', inventory: 'Furniture inventory', procurement: 'Procurement', deliverable: 'Projects', task: 'Tasks', leave: 'Leave', attendance: 'Attendance', content: 'Content', other: 'new' };
+
 function Notifications() {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
@@ -80,9 +84,10 @@ function Notifications() {
     count.refetch();
     if (open) list.refetch();
     const n = e.notification ?? {};
+    if (e.alert === false) return; // this person turned alerts off for the area
     if (away()) {
       // a mention also arrives as a chat message, which raises its own alert
-      if (desktopAlertsOn() && n.type !== 'chat.mention') showDesktop(n.title ?? 'Notification', n.body ?? undefined, `notif-${n.link ?? n.title}`, () => { if (n.link) nav(n.link); });
+      if (n.type !== 'chat.mention') showDesktop(n.title ?? 'Notification', n.body ?? undefined, `notif-${n.category ?? 'other'}`, () => { if (n.link) nav(n.link); }, CATEGORY_LABEL[n.category] ?? 'new');
     } else if (n.type !== 'chat.mention' || !window.location.pathname.startsWith(n.link ?? '~')) toast.info(n.title ?? 'Notification', n.body ?? undefined);
   });
   const n = count.data?.unread ?? 0;
@@ -112,7 +117,7 @@ function Notifications() {
             </button>
           ))}
         </div>
-        <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full" onClick={() => { setOpen(false); nav('/notifications'); }}>View all</Button></div>
+        <div className="flex gap-1 border-t p-2"><Button variant="ghost" size="sm" className="flex-1" onClick={() => { setOpen(false); nav('/notifications'); }}>View all</Button><Button variant="ghost" size="sm" className="flex-1" onClick={() => { setOpen(false); nav('/notifications?tab=settings'); }}>Settings</Button></div>
       </PopoverContent>
     </Popover>
   );
@@ -156,6 +161,17 @@ export function AppShell() {
     return () => { document.title = 'Spine Infratech'; };
   }, [entName, chatUnread]);
   const badges = { chat: chatUnread };
+  // alert settings per area (used to decide which live events raise an alert)
+  useQuery({ queryKey: ['notif-prefs'], queryFn: () => api.get<any>('/notifications/preferences'), enabled: me?.kind === 'user', staleTime: 300_000 });
+  // keep this browser's push subscription fresh, and let a clicked push notification move the open tab
+  useEffect(() => {
+    if (me?.kind !== 'user') return;
+    if (desktopAlertsOn()) enablePush().catch(() => undefined);
+    registerWorker();
+    const onMsg = (ev: MessageEvent) => { if (ev.data?.type === 'navigate' && typeof ev.data.url === 'string') nav(ev.data.url); };
+    navigator.serviceWorker?.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMsg);
+  }, [me?.kind, me?.user.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
     window.addEventListener('keydown', h);

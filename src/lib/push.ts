@@ -1,0 +1,54 @@
+import { api } from './api';
+
+/**
+ * Web Push in this browser. Once subscribed, the service worker (public/sw.js) shows every alert - with or without
+ * a tab open - and open tabs stop raising their own, so nothing appears twice.
+ */
+const FLAG = 'erp.push.endpoint';
+export const pushSupported = () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+/** this browser is subscribed, so the service worker is the one that alerts */
+export const pushActive = () => { try { return pushSupported() && Notification.permission === 'granted' && !!localStorage.getItem(FLAG); } catch { return false; } };
+
+let registering: Promise<ServiceWorkerRegistration | null> | null = null;
+export function registerWorker() {
+  if (!pushSupported()) return Promise.resolve(null);
+  registering ??= navigator.serviceWorker.register('/sw.js').catch(() => null);
+  return registering;
+}
+
+const keyBytes = (b64: string) => {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+};
+
+/** Subscribe (or refresh the subscription) and tell the server. Needs notification permission already granted. */
+export async function enablePush(publicKey?: string | null) {
+  if (!pushSupported() || Notification.permission !== 'granted') return false;
+  const key = publicKey ?? (await api.get<any>('/notifications/preferences').catch(() => null))?.push?.publicKey;
+  if (!key) return false;
+  const reg = await registerWorker();
+  if (!reg) return false;
+  try {
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    const json = sub.toJSON() as any;
+    await api.post('/notifications/push-subscriptions', { endpoint: json.endpoint, keys: json.keys });
+    try { localStorage.setItem(FLAG, json.endpoint); } catch { /* private mode */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Stop pushes to this browser (alerts turned off, or signing out so the next person does not get them). */
+export async function disablePush() {
+  let endpoint: string | null = null;
+  try { endpoint = localStorage.getItem(FLAG); localStorage.removeItem(FLAG); } catch { /* private mode */ }
+  if (!pushSupported()) return;
+  const reg = await navigator.serviceWorker.getRegistration('/sw.js').catch(() => undefined);
+  const sub = await reg?.pushManager.getSubscription().catch(() => null);
+  endpoint ??= sub?.endpoint ?? null;
+  if (endpoint) await api.del('/notifications/push-subscriptions', { endpoint }).catch(() => undefined);
+  await sub?.unsubscribe().catch(() => undefined);
+}

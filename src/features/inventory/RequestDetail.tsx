@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { PageHeader, Skeleton } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -15,7 +16,7 @@ import { Fact, Timeline } from '@/components/Timeline';
 import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
 import { TransactionsTable } from './Transactions';
 import { useToast } from '@/lib/toast';
-import { REQ_STATUS_LABEL } from './shared';
+import { REQ_STATUS_LABEL, StockHint } from './shared';
 
 type Action = { kind: 'provide' | 'purchase'; line: any } | null;
 
@@ -85,20 +86,24 @@ export default function RequestDetail() {
   const qc = useQueryClient();
   const { data: r, isLoading } = useQuery({ queryKey: ['mreq', id], queryFn: () => api.get(`/inventory/requests/${id}`) });
   const [qtys, setQtys] = useState<Record<string, string>>({});
+  const [stores, setStores] = useState<Record<string, string>>({});
+  const itemIds = r ? [...new Set(r.lines.map((l: any) => l.itemId))].join(',') : '';
+  const avail = useQuery({ queryKey: ['availability', itemIds], queryFn: () => api.get<any>('/inventory/availability', { itemIds }), enabled: !!r && r.status === 'pending' && !!r.can?.approve, staleTime: 10_000 });
   const [action, setAction] = useState<Action>(null);
   const [rejecting, setRejecting] = useState(false);
   const [closing, setClosing] = useState<any | 'all' | null>(null);
   const [reason, setReason] = useState('');
-  useEffect(() => { if (r) setQtys(Object.fromEntries(r.lines.map((l: any) => [l.id, String(l.approvedQty ?? l.requestedQty)]))); }, [r]);
+  useEffect(() => { if (r) { setQtys(Object.fromEntries(r.lines.map((l: any) => [l.id, String(l.approvedQty ?? l.requestedQty)]))); setStores(Object.fromEntries(r.lines.map((l: any) => [l.id, l.storeId ?? '']))); } }, [r]);
   const done = { onSuccess: () => { qc.invalidateQueries({ queryKey: ['mreq'] }); }, onError: (e: any) => toast.error(e) };
-  const approve = useMutation({ mutationFn: () => api.post(`/inventory/requests/${id}/approve`, { lines: r.lines.map((l: any) => ({ lineId: l.id, approvedQty: +qtys[l.id] || 0 })) }), ...done, onSuccess: () => { toast.success('Request approved'); done.onSuccess(); } });
+  const approve = useMutation({ mutationFn: () => api.post(`/inventory/requests/${id}/approve`, { lines: r.lines.map((l: any) => ({ lineId: l.id, approvedQty: +qtys[l.id] || 0, storeId: stores[l.id] && stores[l.id] !== l.storeId ? stores[l.id] : undefined })) }), ...done, onSuccess: () => { toast.success('Request approved'); done.onSuccess(); } });
   const reject = useMutation({ mutationFn: () => api.post(`/inventory/requests/${id}/reject`, { reason }), ...done, onSuccess: () => { setRejecting(false); done.onSuccess(); } });
   const cancel = useMutation({ mutationFn: () => api.post(`/inventory/requests/${id}/cancel`), ...done });
   const receive = useMutation({ mutationFn: (mid: string) => api.post(`/inventory/movements/${mid}/receive`), ...done, onSuccess: () => { toast.success('Marked as received'); done.onSuccess(); } });
   if (isLoading || !r) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-64" /></div>;
   const pending = r.status === 'pending';
   const isMine = r.requestedBy === me?.user.id;
-  const canClose = r.status === 'approved' && (isMine || can('inventory.issue'));
+  const canClose = r.status === 'approved' && (isMine || can('inventory.issue') || !!r.can?.issueLines?.length);
+  const canIssue = (l: any) => can('inventory.issue') || (r.can?.issueLines ?? []).includes(l.id);
   const closableLines = r.lines.filter((l: any) => closable(l) > 1e-9);
   return (
     <>
@@ -106,11 +111,12 @@ export default function RequestDetail() {
         description={<>By {r.requestedByName} · {fmtDateTime(r.createdAt)}{r.projectId && <> · <Link className="text-brand hover:underline" to={`/projects/${r.projectId}`}>{r.deliverableName ?? r.projectName}</Link></>}</>}
         actions={pending ? <>
           {isMine && <Button variant="outline" loading={cancel.isPending} onClick={() => cancel.mutate()}>Cancel request</Button>}
-          {can('inventory.approve') && <><Button variant="outline" className="text-bad" onClick={() => setRejecting(true)}><X />Reject</Button><Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button></>}
+          {r.can?.approve && <><Button variant="outline" className="text-bad" onClick={() => setRejecting(true)}><X />Reject</Button><Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button></>}
         </> : canClose && closableLines.length > 1 && <Button variant="outline" onClick={() => setClosing('all')}><Ban />Close all balances</Button>} />
       <Card className="mb-5 p-5">
         <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
           <Fact label="For">{r.deliverableId ? <Link className="text-brand hover:underline" to={`/projects/${r.projectId}?d=${r.deliverableId}`}>{r.deliverableName}</Link> : r.deliverableName ?? r.projectName}{r.deliverableName && r.projectName && <span className="block text-xs font-normal text-muted">{r.projectName}</span>}</Fact>
+          <Fact label="Plant">{r.plantName ?? '—'}</Fact>
           <Fact label="Requested by"><span>{r.requestedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.createdAt)}</span></span></Fact>
           <Fact label="Needed by">{r.neededBy ? fmtDate(r.neededBy) : '—'}</Fact>
           <Fact label={r.status === 'rejected' ? 'Rejected by' : r.status === 'cancelled' ? 'Cancelled by' : 'Approved by'}>{r.status === 'cancelled' ? (r.cancelledByName ? <span>{r.cancelledByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.cancelledAt)}</span></span> : '—') : r.decidedByName ? <span>{r.decidedByName}<span className="block text-xs font-normal text-muted">{fmtDateTime(r.decidedAt)}</span></span> : <span className="font-normal text-muted">Awaiting decision</span>}</Fact>
@@ -124,19 +130,20 @@ export default function RequestDetail() {
       {r.notes && <Card className="mb-5 p-4 text-sm">{r.notes}</Card>}
       <Card className="mb-5 overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5 text-right">Requested</th><th className="px-4 py-2.5 text-right">Approved</th><th className="px-4 py-2.5 text-right">Provided</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
+          <thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">Store</th><th className="px-4 py-2.5 text-right">Requested</th><th className="px-4 py-2.5 text-right">Approved</th><th className="px-4 py-2.5 text-right">Provided</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
           <tbody className="divide-y">{r.lines.map((l: any) => {
             const remaining = target(l) - l.providedQty;
             return (
               <tr key={l.id}>
                 <td className="px-4 py-3 font-medium">{l.itemName}<span className="ml-1 text-xs font-normal text-muted">{l.unit}</span></td>
+                <td className="px-4 py-3">{pending && r.can?.approve && (avail.data?.stores?.length ?? 0) > 1 ? <div className="w-48"><Select size="sm" value={stores[l.id]} onChange={(v) => setStores({ ...stores, [l.id]: v })} options={avail.data.stores.map((s: any) => ({ value: s.id, label: s.name, hint: `${num(avail.data.items?.[l.itemId]?.[s.id] ?? 0)} ${l.unit}` }))} /><StockHint stores={avail.data.stores} qtys={avail.data.items?.[l.itemId]} unit={l.unit} chosen={stores[l.id]} /></div> : <span className="text-muted">{l.storeName ?? '—'}</span>}</td>
                 <td className="px-4 py-3 text-right tabular">{num(l.requestedQty)}</td>
-                <td className="px-4 py-3 text-right tabular">{pending && can('inventory.approve') ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /> : l.approvedQty === null ? '—' : <>{num(l.approvedQty)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={l.closedReason ? `Not needed: ${l.closedReason}` : 'Not needed'}>{num(l.closedQty)} closed</span>}</>}</td>
+                <td className="px-4 py-3 text-right tabular">{pending && r.can?.approve ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /> : l.approvedQty === null ? '—' : <>{num(l.approvedQty)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={l.closedReason ? `Not needed: ${l.closedReason}` : 'Not needed'}>{num(l.closedQty)} closed</span>}</>}</td>
                 <td className="px-4 py-3 text-right tabular">{num(l.providedQty)}</td>
                 <td className="px-4 py-3 text-right tabular">{num(l.receivedQty)}</td>
                 <td className="px-4 py-3"><StatusBadge status={l.status} label={REQ_STATUS_LABEL[l.status]} />{l.purchaseRequestedQty > 0 && <Badge className="ml-1" tone="warn">{num(l.purchaseRequestedQty)} on order</Badge>}</td>
                 <td className="px-4 py-3"><div className="flex justify-end gap-1.5">{r.status === 'approved' && remaining > 1e-9 && <>
-                  {can('inventory.issue') && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'provide', line: l })}><Truck />Provide</Button>}
+                  {canIssue(l) && <Button size="sm" variant="outline" onClick={() => setAction({ kind: 'provide', line: l })}><Truck />Provide</Button>}
                   {can('procurement.request') && <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'purchase', line: l })}><ShoppingCart />Purchase</Button>}
                 </>}{canClose && closable(l) > 1e-9 && <Button size="sm" variant="ghost" onClick={() => setClosing(l)} title="The rest of this line is no longer needed"><Ban />Close balance</Button>}</div></td>
               </tr>

@@ -6,7 +6,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Combobox } from '@/components/ui/combobox';
+import { Combobox, MultiCombobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Modal } from '@/components/ui/dialog';
@@ -18,7 +18,7 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounced } from '@/lib/hooks';
-import { idOf, useDepartments, usePeople } from '@/lib/queries';
+import { idOf, useDepartments, usePeople, usePlants } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 
 const schema = z.object({
@@ -35,8 +35,12 @@ type FormV = z.infer<typeof schema>;
 function PersonForm({ person, onClose }: { person?: any; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const { hasModule } = useAuth();
+  const { hasModule, can } = useAuth();
   const { options: people } = usePeople();
+  const seePlants = hasModule('inventory') && can('inventory.view', 'inventory.plants_manage', 'inventory.assign_plant_roles', 'inventory.assign_store_managers');
+  const { plantOptions } = usePlants(seePlants);
+  const [allPlants, setAllPlants] = useState<boolean>(person ? person.allPlants !== false : true);
+  const [plantIds, setPlantIds] = useState<string[]>((person?.plantIds ?? []).map(String));
   const { options: depts } = useDepartments();
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => api.get<any[]>('/roles') });
   const shifts = useQuery({ queryKey: ['shifts'], queryFn: () => api.get<any[]>('/attendance/shifts'), enabled: hasModule('attendance') });
@@ -49,7 +53,7 @@ function PersonForm({ person, onClose }: { person?: any; onClose: () => void }) 
   });
   const clean = (v: FormV) => { const o: any = { ...v }; for (const k of ['departmentId', 'managerId', 'shiftId']) o[k] = o[k] || (editing ? null : undefined); for (const k of ['employeeCode', 'phone', 'designation', 'joiningDate', 'biometricId']) if (o[k] === '') o[k] = editing ? (k === 'biometricId' ? null : undefined) : undefined; return o; };
   const m = useMutation({
-    mutationFn: (v: FormV) => { const body = clean(v); if (editing) { delete body.email; delete body.sendInvite; return api.patch(`/users/${idOf(person)}`, body); } return api.post('/users', body); },
+    mutationFn: (v: FormV) => { const body = clean(v); if (seePlants) { body.allPlants = allPlants; body.plantIds = allPlants ? [] : plantIds; } if (editing) { delete body.email; delete body.sendInvite; return api.patch(`/users/${idOf(person)}`, body); } return api.post('/users', body); },
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['users'] }); qc.invalidateQueries({ queryKey: ['directory'] }); if (!editing && r.setPasswordUrl) setLink(r.setPasswordUrl); else { toast.success(editing ? 'Saved' : 'Person added'); onClose(); } },
     onError: (e) => toast.error(e),
   });
@@ -79,6 +83,13 @@ function PersonForm({ person, onClose }: { person?: any; onClose: () => void }) 
             <Field label="Shift"><Controller control={f.control} name="shiftId" render={({ field }) => <Select allowEmpty emptyLabel="Default shift" value={field.value} onChange={field.onChange} options={(shifts.data ?? []).map((s) => ({ value: s.id, label: s.name, hint: `${s.startTime}–${s.endTime}` }))} placeholder="Default shift" />} /></Field>
             <label className="flex items-center gap-3 text-sm sm:col-span-2"><Controller control={f.control} name="attendanceTracked" render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange} />} />Grade attendance for this person <span className="text-muted">(turn off for consultants)</span></label>
           </div>
+        </div>
+      )}
+      {seePlants && (
+        <div className="rounded-xl border bg-surface-2/40 p-4">
+          <p className="mb-3 text-sm font-semibold">Plants</p>
+          <label className="mb-3 flex items-center gap-3 text-sm"><Switch checked={allPlants} onCheckedChange={setAllPlants} />Works at all plants <span className="text-muted">(including plants added later)</span></label>
+          {!allPlants && <Field label="Works at" hint="They see these plants' requests, stock and orders, and can be given a role at them."><MultiCombobox value={plantIds} onChange={setPlantIds} options={plantOptions} placeholder="Choose plants" /></Field>}
         </div>
       )}
       {!editing && <label className="flex items-center gap-3 text-sm"><Controller control={f.control} name="sendInvite" render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange} />} />E-mail an invitation to set a password</label>}

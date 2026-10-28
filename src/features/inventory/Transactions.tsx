@@ -10,6 +10,7 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { fmtDateTime, money, num } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
+import { PlantStoreFilter } from './shared';
 
 const TYPES = [
   { value: 'purchase_receipt,local_purchase,opening', label: 'Stock in (purchases, opening)' },
@@ -32,7 +33,8 @@ export function TransactionsTable({ itemId, deliverableId, projectId, compact, l
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
-  const params = { itemId, deliverableId, projectId, type: type || undefined, from: from || undefined, to: to || undefined, q: dq || undefined, page, limit };
+  const [pf, setPf] = useState({ plantId: '', storeId: '' });
+  const params = { plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, itemId, deliverableId, projectId, type: type || undefined, from: from || undefined, to: to || undefined, q: dq || undefined, page, limit };
   const { data, isLoading } = useQuery({ queryKey: ['ledger', params], queryFn: () => api.get('/inventory/ledger', params), placeholderData: (p) => p });
   const t = data?.totals;
   const cols = [
@@ -54,6 +56,7 @@ export function TransactionsTable({ itemId, deliverableId, projectId, compact, l
       {!compact && (
         <div className="flex flex-wrap items-center gap-3">
           {!itemId && <div className="min-w-[14rem] flex-1 sm:max-w-xs"><Input leading={<Search />} placeholder="Search items…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>}
+          <PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} />
           <div className="w-60"><Select allowEmpty emptyLabel="All transactions" placeholder="All transactions" value={type} onChange={(v) => { setType(v); setPage(1); }} options={TYPES} /></div>
           <label className="flex items-center gap-2 text-sm text-muted">From<Input className="h-9 w-40" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} /></label>
           <label className="flex items-center gap-2 text-sm text-muted">To<Input className="h-9 w-40" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} /></label>

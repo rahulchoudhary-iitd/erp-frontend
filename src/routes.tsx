@@ -26,6 +26,7 @@ const StockPage = lazy(() => import('@/features/inventory/StockPage'));
 const RequestsPage = lazy(() => import('@/features/inventory/RequestsPage'));
 const RequestDetail = lazy(() => import('@/features/inventory/RequestDetail'));
 const CatalogPage = lazy(() => import('@/features/inventory/CatalogPage'));
+const PlantsPage = lazy(() => import('@/features/inventory/PlantsPage'));
 const ProcurementPage = lazy(() => import('@/features/procurement/Procurement'));
 const VendorsPage = lazy(() => import('@/features/procurement/Procurement').then((m) => ({ default: m.VendorsPage })));
 const PoDetail = lazy(() => import('@/features/procurement/Procurement').then((m) => ({ default: m.PoDetail })));
@@ -96,9 +97,10 @@ export const router = createBrowserRouter([
           { path: 'tasks/settings', element: el(TaskSettingsPage, { module: 'tasks', perms: ['tasks.configure'] }) },
           { path: 'time', element: el(TimePage, { module: 'timetracking', perms: ['time.self'] }) },
           { path: 'time/team', element: el(TeamTime, { module: 'timetracking', perms: ['time.team', 'time.view_all'] }) },
-          { path: 'inventory', element: el(StockPage, { module: 'inventory', perms: ['inventory.view'] }) },
-          { path: 'inventory/requests', element: el(RequestsPage, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive'] }) },
-          { path: 'inventory/requests/:id', element: el(RequestDetail, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive'] }) },
+          { path: 'inventory', element: el(StockPage, { module: 'inventory', perms: ['inventory.view', 'inventory.plant_head', 'inventory.store_manager'] }) },
+          { path: 'inventory/requests', element: el(RequestsPage, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive', 'inventory.approve_return', 'inventory.receive_return', 'inventory.plant_head', 'inventory.store_manager'] }) },
+          { path: 'inventory/requests/:id', element: el(RequestDetail, { module: 'inventory', perms: ['inventory.request', 'inventory.approve', 'inventory.issue', 'inventory.receive', 'inventory.approve_return', 'inventory.receive_return', 'inventory.plant_head', 'inventory.store_manager'] }) },
+          { path: 'inventory/plants', element: el(PlantsPage, { module: 'inventory', perms: ['inventory.view', 'inventory.plants_manage', 'inventory.assign_plant_roles', 'inventory.assign_store_managers', 'inventory.plant_head', 'inventory.store_manager'] }) },
           { path: 'inventory/catalog', element: el(CatalogPage, { module: 'inventory', perms: ['inventory.catalog'] }) },
           { path: 'procurement', element: el(ProcurementPage, { module: 'procurement', perms: ['procurement.view'] }) },
           { path: 'procurement/vendors', element: el(VendorsPage, { module: 'procurement', perms: ['procurement.view', 'procurement.vendors'] }) },

@@ -23,3 +23,23 @@ export function useProjects(enabled = true) {
 }
 
 export const idOf = (x: any): string => x?.id ?? x?._id;
+
+/** Furniture plants with their stores (limited to the plants the person works at); feeds every plant / store picker. */
+export function usePlants(enabled = true) {
+  const q = useQuery({ queryKey: ['plants'], queryFn: () => api.get<any>('/inventory/plants'), enabled, staleTime: 60_000 });
+  const plants: any[] = q.data?.plants ?? [];
+  const stores: any[] = [...plants.flatMap((p) => p.stores.map((s: any) => ({ ...s, plantName: p.name }))), ...(q.data?.unassignedStores ?? [])];
+  const open = stores.filter((s) => s.active);
+  return {
+    ...q, plants, stores,
+    plantOptions: plants.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name, hint: p.code })) as Option[],
+    storeOptions: open.map((s) => ({ value: s.id, label: s.name, hint: s.plantName })) as Option[],
+    storesOf: (plantId?: string) => open.filter((s) => s.plantId === plantId),
+  };
+}
+
+/** People who can hold a plant / store role (they carry the matching "Can be a ..." permission and work at the plant). */
+export function useEligible(role: 'plant_head' | 'purchase_manager' | 'store_manager' | 'production_incharge', plantId?: string, enabled = true) {
+  const q = useQuery({ queryKey: ['eligible', role, plantId ?? ''], queryFn: () => api.get<any[]>('/inventory/eligible', { role, plantId }), enabled, staleTime: 30_000 });
+  return { ...q, options: (q.data ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.designation ?? undefined })) as Option[] };
+}

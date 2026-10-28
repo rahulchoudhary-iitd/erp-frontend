@@ -16,6 +16,7 @@ import { cn } from '@/lib/cn';
 import { money, num } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
 import { useToast } from '@/lib/toast';
+import { PlantStoreFilter } from './shared';
 
 function ItemSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { data } = useQuery({ queryKey: ['item', id], queryFn: () => api.get(`/inventory/items/${id}`), enabled: !!id });
@@ -23,7 +24,8 @@ function ItemSheet({ id, onClose }: { id: string | null; onClose: () => void }) 
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-3xl" title={data?.item.name ?? 'Item'} description={data ? `${data.item.sku ? `SKU ${data.item.sku} · ` : ''}per ${data.item.unit}` : undefined}>
       {!data ? <div className="p-5"><Skeleton className="h-40" /></div> : (
         <div className="space-y-6 p-5">
-          <div className="grid grid-cols-3 gap-3"><Stat label="In store" value={`${num(data.locations[0]?.qty ?? 0)} ${data.item.unit}`} /><Stat label="Average cost" value={money(data.locations[0]?.avgCost ?? 0)} /><Stat label="Value" value={money(data.locations[0]?.value ?? 0, { compact: true })} /></div>
+          <div className="grid grid-cols-3 gap-3"><Stat label="In stores" value={`${num(data.locations.reduce((a: number, l: any) => a + l.qty, 0))} ${data.item.unit}`} /><Stat label="Average cost" value={money(data.locations.reduce((a: number, l: any) => a + l.value, 0) / (data.locations.reduce((a: number, l: any) => a + l.qty, 0) || 1))} /><Stat label="Value" value={money(data.locations.reduce((a: number, l: any) => a + l.value, 0), { compact: true })} /></div>
+          {data.locations.length > 1 && <div><p className="mb-2 text-sm font-semibold">By store</p><ul className="divide-y rounded-xl border text-sm">{data.locations.map((l: any) => <li key={l.locationId} className="flex items-center justify-between gap-3 px-4 py-2"><span className="font-medium">{l.name}</span><span className="tabular">{num(l.qty)} {data.item.unit} <span className="text-muted">· {money(l.value)}</span></span></li>)}</ul></div>}
           <div><p className="mb-2 text-sm font-semibold">Transactions</p><TransactionsTable itemId={id!} compact limit={15} /></div>
         </div>
       )}
@@ -38,8 +40,9 @@ export default function StockPage() {
   const dq = useDebounced(q);
   const [low, setLow] = useState(false);
   const [page, setPage] = useState(1);
+  const [pf, setPf] = useState({ plantId: '', storeId: '' });
   const [sel, setSel] = useState<string | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ['stock', dq, low, page], queryFn: () => api.get('/inventory/stock', { q: dq, lowOnly: low, page, limit: 40 }), placeholderData: (p) => p });
+  const { data, isLoading } = useQuery({ queryKey: ['stock', dq, low, pf, page], queryFn: () => api.get('/inventory/stock', { q: dq, lowOnly: low, plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, page, limit: 40 }), placeholderData: (p) => p });
   const summary = useQuery({ queryKey: ['stock-value'], queryFn: () => api.get('/inventory/value') });
   const cols = [
     { header: 'Item', accessorKey: 'name', cell: ({ row: { original: i } }: any) => <div><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.group} › {i.category}{i.sku ? ` · ${i.sku}` : ''}</p></div> },
@@ -62,6 +65,7 @@ export default function StockPage() {
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="min-w-[14rem] flex-1 sm:max-w-xs"><Input leading={<Search />} placeholder="Search items or SKU…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+        <PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={low} onChange={(e) => { setLow(e.target.checked); setPage(1); }} />Low stock only</label>
       </div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={(i: any) => setSel(i.id)} page={data && { page, limit: 40, total: data.total, onChange: setPage }} empty={{ icon: Boxes, title: 'No items found', description: 'Add items under Catalog, or import them from a spreadsheet.' }} />

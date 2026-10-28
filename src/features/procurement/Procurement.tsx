@@ -17,7 +17,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Fact, Timeline } from '@/components/Timeline';
 import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
-import { idOf } from '@/lib/queries';
+import { idOf, usePlants } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from '@/features/inventory/shared';
 
@@ -133,18 +133,28 @@ function PrSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   );
 }
 
+/** Plant filter for the lists; hidden when there is only one plant. */
+function PlantFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { plantOptions } = usePlants();
+  if (plantOptions.length < 2) return null;
+  return <div className="w-48"><Select allowEmpty emptyLabel="All plants" placeholder="All plants" value={value} onChange={onChange} options={plantOptions} /></div>;
+}
+
 function NewPr({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [lines, setLines] = useState<any[]>([{ itemId: '', label: '', qty: '' }]);
   const [notes, setNotes] = useState('');
-  const m = useMutation({ mutationFn: () => api.post('/procurement/requests', { notes: notes || undefined, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty })) }), onSuccess: () => { toast.success('Purchase request created'); qc.invalidateQueries({ queryKey: ['prs'] }); setLines([{ itemId: '', label: '', qty: '' }]); onClose(); }, onError: (e) => toast.error(e) });
+  const [storeId, setStoreId] = useState('');
+  const { storeOptions } = usePlants(open);
+  const m = useMutation({ mutationFn: () => api.post('/procurement/requests', { notes: notes || undefined, storeId: storeId || undefined, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty })) }), onSuccess: () => { toast.success('Purchase request created'); qc.invalidateQueries({ queryKey: ['prs'] }); setLines([{ itemId: '', label: '', qty: '' }]); onClose(); }, onError: (e) => toast.error(e) });
   const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase request" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!lines.some((l) => l.itemId && +l.qty > 0)} onClick={() => m.mutate()}>Create</Button></>}>
       <div className="space-y-4">
         <div className="space-y-2"><div className="flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setLines([...lines, { itemId: '', label: '', qty: '' }])}><Plus />Add line</Button></div>
           {lines.map((l, i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] gap-2"><ItemPicker value={l.itemId} selectedLabel={l.label} onChange={(id, it) => set(i, { itemId: id, label: it?.name })} /><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} /><Button size="icon-sm" variant="ghost" className="text-bad" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 /></Button></div>)}</div>
+        {storeOptions.length > 1 && <Field label="Buy into store" hint="The store that will receive this material. Its plant's purchase manager handles the request."><Select allowEmpty emptyLabel="Main store" placeholder="Main store" value={storeId} onChange={setStoreId} options={storeOptions} /></Field>}
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
       </div>
     </Modal>
@@ -157,14 +167,18 @@ function RequestsTab() {
   const [page, setPage] = useState(1);
   const [sel, setSel] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const { data, isLoading } = useQuery({ queryKey: ['prs', status, page], queryFn: () => api.get('/procurement/requests', { status: status || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  const [pf, setPf] = useState({ plantId: '', storeId: '' });
+  const { plants } = usePlants();
+  const plantName = (id?: string) => plants.find((p: any) => p.id === id)?.name ?? '—';
+  const { data, isLoading } = useQuery({ queryKey: ['prs', status, pf, page], queryFn: () => api.get('/procurement/requests', { status: status || undefined, plantId: pf.plantId || undefined, page, limit: 30 }), placeholderData: (p) => p });
   return (
     <div className="space-y-3">
-      <div className="flex justify-between gap-3"><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['open', 'partially_approved', 'fully_approved', 'closed', 'cancelled'].map((s) => ({ value: s, label: s.replace('_', ' ') }))} /></div>{can('procurement.request') && <Button onClick={() => setCreating(true)}><Plus />New request</Button>}</div>
+      <div className="flex justify-between gap-3"><div className="flex flex-wrap gap-3"><PlantFilter value={pf.plantId} onChange={(v) => { setPf({ plantId: v, storeId: '' }); setPage(1); }} /><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['open', 'partially_approved', 'fully_approved', 'closed', 'cancelled'].map((s) => ({ value: s, label: s.replace('_', ' ') }))} /></div></div>{can('procurement.request') && <Button onClick={() => setCreating(true)}><Plus />New request</Button>}</div>
       <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => setSel(r.id)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No purchase requests' }}
         columns={[
           { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-medium">#{getValue()}</span> },
           { header: 'Items', accessorKey: 'lines', enableSorting: false, cell: ({ getValue }: any) => <span>{getValue().slice(0, 2).map((l: any) => l.itemName).join(', ')}{getValue().length > 2 ? ` +${getValue().length - 2}` : ''}</span> },
+          { header: 'Plant', accessorKey: 'plantId', enableSorting: false, cell: ({ getValue }: any) => <span className="text-muted">{plantName(getValue())}</span> },
           { header: 'Raised by', accessorFn: (r: any) => r.createdByName ?? r.createdByUser?.name ?? '' },
           { header: 'For', accessorKey: 'initiation', enableSorting: false, cell: ({ row: { original: r } }: any) => <ForCell lines={r.lines} /> },
           { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
@@ -212,10 +226,11 @@ function OrdersTab() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
-  const { data, isLoading } = useQuery({ queryKey: ['pos', status, page], queryFn: () => api.get('/procurement/orders', { status: status || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  const [plantId, setPlantId] = useState('');
+  const { data, isLoading } = useQuery({ queryKey: ['pos', status, plantId, page], queryFn: () => api.get('/procurement/orders', { status: status || undefined, plantId: plantId || undefined, page, limit: 30 }), placeholderData: (p) => p });
   return (
     <div className="space-y-3">
-      <div className="flex justify-between gap-3"><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={Object.entries(PO_STATUS_LABEL).map(([value, label]) => ({ value, label }))} /></div>{can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}</div>
+      <div className="flex justify-between gap-3"><div className="flex flex-wrap gap-3"><PlantFilter value={plantId} onChange={(v) => { setPlantId(v); setPage(1); }} /><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={Object.entries(PO_STATUS_LABEL).map(([value, label]) => ({ value, label }))} /></div></div>{can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}</div>
       <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/procurement/orders/${r.id}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No purchase orders' }}
         columns={[
           { header: 'PO', accessorKey: 'poNumber', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },

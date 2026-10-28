@@ -23,7 +23,7 @@ import { fmtDate, money } from '@/lib/format';
 import { useLocalState } from '@/lib/hooks';
 import { LineChips } from '@/components/LineChips';
 import { lineLabel, noLinesMessage, useLines, type LineKey } from '@/lib/lines';
-import { idOf, usePeople } from '@/lib/queries';
+import { idOf, usePeople, usePlants } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import DeliverableSheet from './DeliverableSheet';
 import { PROJECT_STATUSES } from './ProjectsPage';
@@ -80,6 +80,7 @@ function Deliverables({ projectId }: { projectId: string }) {
   const [sp, setSp] = useSearchParams();
   const [view, setView] = useLocalState<'list' | 'board'>('erp.deliverables.view', 'list');
   const [adding, setAdding] = useState('');
+  const [addPlant, setAddPlant] = useState('');
   const [active, setActive] = useState<string | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ['deliverables', projectId], queryFn: () => api.get(`/projects/${projectId}/deliverables`) });
   const unread = useQuery({ queryKey: ['unread', projectId], queryFn: () => api.get<Record<string, boolean>>(`/projects/${projectId}/unread`), refetchInterval: 30_000 });
@@ -92,6 +93,7 @@ function Deliverables({ projectId }: { projectId: string }) {
   const { anyOn } = useLines();
   // open on the line the person works in: first one they manage that has items, else any with items, else the first
   const cur = lineSel && lines.some((l) => l.key === lineSel) ? lineSel : (lines.find((l) => l.canManage && all.some((d) => d.kind === l.key)) ?? lines.find((l) => all.some((d) => d.kind === l.key)) ?? lines.find((l) => l.canManage) ?? lines[0])?.key ?? 'studio';
+  const { plantOptions } = usePlants(cur === 'furniture');
   const manage = !!lines.find((l) => l.key === cur)?.canManage;
   const list: any[] = all.filter((d) => (d.kind ?? 'studio') === cur);
   const wf = data?.workflow;
@@ -104,7 +106,7 @@ function Deliverables({ projectId }: { projectId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); },
     onError: (e: any, v) => { if (e?.code === 'BLOCKED_BY_DEPENDENCY' && manage) { if (confirm(`${e.message}\n\nOverride and continue anyway?`)) status.mutate({ ...v, force: true }); } else toast.error(e); },
   });
-  const add = useMutation({ mutationFn: () => api.post(`/projects/${projectId}/deliverables`, { name: adding.trim(), kind: cur }), onSuccess: () => { setAdding(''); qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e) => toast.error(e) });
+  const add = useMutation({ mutationFn: () => api.post(`/projects/${projectId}/deliverables`, { name: adding.trim(), kind: cur, ...(cur === 'furniture' && addPlant ? { plantId: addPlant } : {}) }), onSuccess: () => { setAdding(''); qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); }, onError: (e) => toast.error(e) });
   const reorder = useMutation({ mutationFn: (ids: string[]) => api.put(`/projects/${projectId}/deliverables/order`, { ids }), onError: (e) => { toast.error(e); setOrder(null); } });
 
   const onListEnd = (e: DragEndEvent) => {
@@ -146,7 +148,7 @@ function Deliverables({ projectId }: { projectId: string }) {
               </SortableContext>
             </DndContext>
           )}
-          {manage && <form className="flex gap-2 border-t bg-surface-2/40 p-3" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) add.mutate(); }}><Input placeholder="Add a deliverable and press Enter…" value={adding} onChange={(e) => setAdding(e.target.value)} /><Button type="submit" loading={add.isPending} disabled={!adding.trim()}><Plus />Add</Button></form>}
+          {manage && <form className="flex gap-2 border-t bg-surface-2/40 p-3" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) add.mutate(); }}><Input placeholder="Add a deliverable and press Enter…" value={adding} onChange={(e) => setAdding(e.target.value)} />{cur === 'furniture' && plantOptions.length > 1 && <div className="w-48 shrink-0"><Select value={addPlant} onChange={setAddPlant} options={plantOptions} placeholder="Plant" /></div>}<Button type="submit" loading={add.isPending} disabled={!adding.trim() || (cur === 'furniture' && plantOptions.length > 1 && !addPlant)}><Plus />Add</Button></form>}
         </Card>
       ) : (
         <DndContext sensors={sensors} onDragStart={(e: DragStartEvent) => setActive(String(e.active.id))} onDragEnd={onBoardEnd} onDragCancel={() => setActive(null)}>

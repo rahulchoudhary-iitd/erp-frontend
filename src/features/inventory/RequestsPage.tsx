@@ -15,10 +15,10 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDateTime, money, num } from '@/lib/format';
-import { idOf, useProjects } from '@/lib/queries';
+import { idOf, usePlants, useProjects } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { AdjustmentSheet, ReturnSheet } from './DocSheet';
-import { ItemPicker, REQ_STATUS_LABEL } from './shared';
+import { ItemPicker, PlantStoreFilter, REQ_STATUS_LABEL, StockHint } from './shared';
 
 // ----------------------------------------------------------------------------- new request
 export function NewRequest({ open, onClose, preset }: { open: boolean; onClose: () => void; preset?: { deliverableId?: string } }) {
@@ -27,16 +27,21 @@ export function NewRequest({ open, onClose, preset }: { open: boolean; onClose: 
   const nav = useNavigate();
   const { options: projects } = useProjects();
   const { me } = useAuth();
-  const [f, setF] = useState<any>({ projectId: '', deliverableId: '', notes: '', neededBy: '', lines: [{ itemId: '', label: '', qty: '' }] });
+  const [f, setF] = useState<any>({ projectId: '', deliverableId: '', notes: '', neededBy: '', lines: [{ itemId: '', label: '', qty: '', storeId: '' }] });
   const dels = useQuery({ queryKey: ['deliverables', f.projectId], queryFn: () => api.get(`/projects/${f.projectId}/deliverables`), enabled: open && !!f.projectId });
   const pre = useQuery({ queryKey: ['deliverable', preset?.deliverableId], queryFn: () => api.get(`/deliverables/${preset!.deliverableId}`), enabled: open && !!preset?.deliverableId });
-  useEffect(() => { if (open) setF({ projectId: '', deliverableId: '', notes: '', neededBy: '', lines: [{ itemId: '', label: '', qty: '' }] }); }, [open]);
+  useEffect(() => { if (open) setF({ projectId: '', deliverableId: '', notes: '', neededBy: '', lines: [{ itemId: '', label: '', qty: '', storeId: '' }] }); }, [open]);
   useEffect(() => { if (pre.data) setF((x: any) => ({ ...x, projectId: pre.data.project.id, deliverableId: pre.data.id })); }, [pre.data]);
   const mine = (dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture' && d.ownerId === me?.user.id);
   const deliverable = mine.find((d: any) => d.id === f.deliverableId);
+  const { plants } = usePlants(open);
+  const plant = plants.find((p: any) => p.id === deliverable?.plantId);
+  const itemIds = [...new Set(f.lines.map((l: any) => l.itemId).filter(Boolean))].join(',');
+  const avail = useQuery({ queryKey: ['availability', itemIds], queryFn: () => api.get<any>('/inventory/availability', { itemIds }), enabled: open && !!itemIds, staleTime: 10_000 });
+  const stores: any[] = avail.data?.stores ?? [];
   const valid = f.lines.some((l: any) => l.itemId && +l.qty > 0) && !!f.deliverableId;
   const m = useMutation({
-    mutationFn: () => api.post('/inventory/requests', { deliverableId: f.deliverableId, notes: f.notes || undefined, neededBy: f.neededBy || undefined, lines: f.lines.filter((l: any) => l.itemId && +l.qty > 0).map((l: any) => ({ itemId: l.itemId, qty: +l.qty })) }),
+    mutationFn: () => api.post('/inventory/requests', { deliverableId: f.deliverableId, notes: f.notes || undefined, neededBy: f.neededBy || undefined, lines: f.lines.filter((l: any) => l.itemId && +l.qty > 0).map((l: any) => ({ itemId: l.itemId, qty: +l.qty, storeId: l.storeId || undefined })) }),
     onSuccess: (r) => { toast.success('Request submitted'); qc.invalidateQueries({ queryKey: ['mreq'] }); onClose(); nav(`/inventory/requests/${idOf(r)}`); }, onError: (e) => toast.error(e),
   });
   const fromBom = useMutation({ mutationFn: () => api.post('/inventory/requests/from-bom', { deliverableId: f.deliverableId }), onSuccess: (r) => { toast.success('Request created from BOM'); qc.invalidateQueries({ queryKey: ['mreq'] }); onClose(); nav(`/inventory/requests/${idOf(r)}`); }, onError: (e) => toast.error(e) });
@@ -47,13 +52,16 @@ export function NewRequest({ open, onClose, preset }: { open: boolean; onClose: 
       <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Project" required><Combobox value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} placeholder="Choose project" /></Field>
-          <Field label="Deliverable" required hint={f.projectId && !mine.length ? 'You do not own any deliverable in this project' : 'Only deliverables you own. Cost is booked here when issued.'}><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={mine.map((d: any) => ({ value: d.id, label: d.name, hint: d.statusName }))} placeholder="Choose deliverable" /></Field>
+          <Field label="Deliverable" required hint={f.projectId && !mine.length ? 'You are not the production in-charge of any deliverable in this project' : plant ? `Produced at ${plant.name}. Cost is booked to the deliverable when issued.` : 'Only deliverables you produce. Cost is booked here when issued.'}><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={mine.map((d: any) => ({ value: d.id, label: d.name, hint: d.statusName }))} placeholder="Choose deliverable" /></Field>
         </div>
         {deliverable?.bomId && <div className="flex items-center justify-between rounded-xl border border-brand/30 bg-brand-soft/40 p-3 text-sm"><span>This deliverable has a bill of materials. Generate the request from it.</span><Button size="sm" loading={fromBom.isPending} onClick={() => fromBom.mutate()}>Use BOM</Button></div>}
         <div>
-          <div className="mb-2 flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setF({ ...f, lines: [...f.lines, { itemId: '', label: '', qty: '' }] })}><Plus />Add line</Button></div>
-          <div className="space-y-2">{f.lines.map((l: any, i: number) => (
-            <div key={i} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-center gap-2"><ItemPicker value={l.itemId} selectedLabel={l.label} onChange={(id, it) => set(i, { itemId: id, label: it?.name ?? l.label, unit: it?.unit })} /><div className="relative"><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} />{l.unit && <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted">{l.unit}</span>}</div><Button variant="ghost" size="icon-sm" className="text-bad" disabled={f.lines.length === 1} onClick={() => setF({ ...f, lines: f.lines.filter((_: any, j: number) => j !== i) })}><Trash2 /></Button></div>
+          <div className="mb-2 flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setF({ ...f, lines: [...f.lines, { itemId: '', label: '', qty: '', storeId: '' }] })}><Plus />Add line</Button></div>
+          <div className="space-y-3">{f.lines.map((l: any, i: number) => (
+            <div key={i} className="space-y-1.5">
+              <div className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-center gap-2"><ItemPicker value={l.itemId} selectedLabel={l.label} onChange={(id, it) => set(i, { itemId: id, label: it?.name ?? l.label, unit: it?.unit, storeId: '' })} /><div className="relative"><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} />{l.unit && <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted">{l.unit}</span>}</div><Button variant="ghost" size="icon-sm" className="text-bad" disabled={f.lines.length === 1} onClick={() => setF({ ...f, lines: f.lines.filter((_: any, j: number) => j !== i) })}><Trash2 /></Button></div>
+              {l.itemId && stores.length > 1 && <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pl-1 sm:grid-cols-[14rem_minmax(0,1fr)] sm:items-center"><Select size="sm" allowEmpty emptyLabel={plant?.primaryStoreId ? `Plant's main store (${plant.stores.find((s: any) => s.id === plant.primaryStoreId)?.name})` : 'Default store'} placeholder="Store" value={l.storeId} onChange={(v) => set(i, { storeId: v })} options={stores.map((s) => ({ value: s.id, label: `${s.name}${s.plantName ? ` · ${s.plantName}` : ''}`, hint: `${num(avail.data?.items?.[l.itemId]?.[s.id] ?? 0)} ${l.unit ?? ''}` }))} /><StockHint stores={stores} qtys={avail.data?.items?.[l.itemId]} unit={l.unit} chosen={l.storeId || plant?.primaryStoreId} /></div>}
+            </div>
           ))}</div>
         </div>
         <div className="grid gap-4 sm:grid-cols-2"><Field label="Needed by"><Input type="date" value={f.neededBy} onChange={(e) => setF({ ...f, neededBy: e.target.value })} /></Field><Field label="Notes"><Textarea rows={1} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field></div>
@@ -70,10 +78,12 @@ function RequestsTab() {
   const [mine, setMine] = useState(false);
   const [actionable, setActionable] = useState(sp.get('actionable') === 'true');
   const [page, setPage] = useState(1);
-  const { data, isLoading } = useQuery({ queryKey: ['mreq', status, mine, actionable, page], queryFn: () => api.get('/inventory/requests', { status, mine, actionable, page, limit: 25 }), placeholderData: (p) => p });
+  const [pf, setPf] = useState({ plantId: '', storeId: '' });
+  const { data, isLoading } = useQuery({ queryKey: ['mreq', status, mine, actionable, pf, page], queryFn: () => api.get('/inventory/requests', { status, mine, actionable, plantId: pf.plantId || undefined, storeId: pf.storeId || undefined, page, limit: 25 }), placeholderData: (p) => p });
   const cols = [
     { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">REQ-{String(getValue()).padStart(4, '0')}</span> },
     { header: 'For', accessorKey: 'deliverableName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.deliverableName ?? r.projectName}</p>{r.deliverableName && <p className="text-xs text-muted">{r.projectName}</p>}</div> },
+    { header: 'Plant', accessorKey: 'plantName', cell: ({ row: { original: r } }: any) => <div><p>{r.plantName ?? '—'}</p><p className="text-xs text-muted">{[...new Set(r.lines.map((l: any) => l.storeName).filter(Boolean))].join(', ')}</p></div> },
     { header: 'Lines', accessorKey: 'lines', enableSorting: false, cell: ({ getValue }: any) => <span className="text-muted">{getValue().length} item{getValue().length === 1 ? '' : 's'}</span> },
     { header: 'Requested by', accessorKey: 'requestedByUser', enableSorting: false, cell: ({ getValue }: any) => getValue() ? <span className="flex items-center gap-2"><Avatar name={getValue().name} size={22} />{getValue().name}</span> : '—' },
     { header: 'Created', accessorKey: 'createdAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDateTime(getValue())}</span> },
@@ -82,7 +92,7 @@ function RequestsTab() {
   ];
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-3"><div className="w-44"><Select allowEmpty emptyLabel="Any status" placeholder="Any status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending', 'approved', 'rejected', 'cancelled'].map((s) => ({ value: s, label: REQ_STATUS_LABEL[s] }))} /></div>
+      <div className="mb-4 flex flex-wrap items-center gap-3"><PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} /><div className="w-44"><Select allowEmpty emptyLabel="Any status" placeholder="Any status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending', 'approved', 'rejected', 'cancelled'].map((s) => ({ value: s, label: REQ_STATUS_LABEL[s] }))} /></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Mine only</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={actionable} onChange={(e) => setActionable(e.target.checked)} />Still to fulfil</label></div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={(r: any) => nav(`/inventory/requests/${idOf(r)}`)} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: ClipboardList, title: 'No material requests', description: 'Request material for a deliverable you own.' }} />
     </>
@@ -111,25 +121,27 @@ function ReturnsTab() {
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
+  const [pf, setPf] = useState({ plantId: '', storeId: '' });
   const [sel, setSel] = useState<any | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ['returns', page], queryFn: () => api.get('/inventory/returns', { page, limit: 25 }), placeholderData: (p) => p });
+  const { data, isLoading } = useQuery({ queryKey: ['returns', pf, page], queryFn: () => api.get('/inventory/returns', { plantId: pf.plantId || undefined, storeId: pf.storeId || undefined, page, limit: 25 }), placeholderData: (p) => p });
   const act = useMutation({ mutationFn: ({ id, a, reason }: any) => api.post(`/inventory/returns/${id}/${a}`, a === 'reject' ? { reason } : {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
   const cols = [
     { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">RET-{String(getValue()).padStart(4, '0')}</span> },
     { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.itemName}</p><p className="text-xs text-muted">{r.reason}</p></div> },
     { header: 'Qty', accessorKey: 'qty', cell: ({ row: { original: r } }: any) => <span className="tabular">{num(r.qty)} {r.unit}</span> },
-    { header: 'From', accessorKey: 'projectName', enableSorting: false, cell: ({ row: { original: r } }: any) => <span className="text-muted">{r.deliverableName ?? r.projectName}</span> },
+    { header: 'From', accessorKey: 'projectName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div><p className="text-muted">{r.deliverableName ?? r.projectName}</p>{r.plantName && <p className="text-xs text-subtle">{r.plantName}</p>}</div> },
+    { header: 'Back to', accessorKey: 'toName', enableSorting: false, cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
     { header: 'By', accessorKey: 'requestedByUser', enableSorting: false, cell: ({ getValue }: any) => getValue()?.name ?? '—' },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
     { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => (
       <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-        {r.status === 'pending' && can('inventory.approve_return') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}
+        {r.can?.approve && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}
         {r.status === 'approved' && r.requestedBy === me?.user.id && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'dispatch' })}>Mark dispatched</Button>}
-        {r.status === 'dispatched' && can('inventory.receive_return') && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive' })}>Receive</Button>}
+        {r.can?.receive && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive' })}>Receive</Button>}
         {['pending', 'approved'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button>}
       </div>) },
   ];
-  return (<><div className="mb-4 flex justify-end">{can('inventory.request') && <Button onClick={() => setOpen(true)}><Undo2 />New return</Button>}</div>
+  return (<><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div className="flex gap-3"><PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} /></div>{can('inventory.request') && <Button onClick={() => setOpen(true)}><Undo2 />New return</Button>}</div>
     <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={setSel} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: Undo2, title: 'No returns' }} /><ReturnSheet r={sel && (data?.items.find((x: any) => x.id === sel.id) ?? sel)} onClose={() => setSel(null)} /><NewReturn open={open} onClose={() => setOpen(false)} /></>);
 }
 
@@ -162,27 +174,30 @@ function AdjustmentsTab() {
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState<any | null>(null);
-  const [f, setF] = useState<any>({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '' });
+  const [f, setF] = useState<any>({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '', storeId: '' });
+  const { storeOptions } = usePlants();
   const dels = useQuery({ queryKey: ['deliverables', f.projectId], queryFn: () => api.get(`/projects/${f.projectId}/deliverables`), enabled: open && f.kind === 'wastage' && !!f.projectId });
   const { data, isLoading } = useQuery({ queryKey: ['adjustments', page], queryFn: () => api.get('/inventory/adjustments', { page, limit: 25 }), placeholderData: (p) => p });
   const act = useMutation({ mutationFn: ({ id, a }: any) => api.post(`/inventory/adjustments/${id}/${a}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ['adjustments'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
-  const create = useMutation({ mutationFn: () => api.post('/inventory/adjustments', { kind: f.kind, itemId: f.itemId, qty: +f.qty, reason: f.reason, deliverableId: f.kind === 'wastage' && f.deliverableId ? f.deliverableId : undefined }), onSuccess: () => { toast.success('Submitted for approval'); qc.invalidateQueries({ queryKey: ['adjustments'] }); setOpen(false); }, onError: (e) => toast.error(e) });
+  const create = useMutation({ mutationFn: () => api.post('/inventory/adjustments', { kind: f.kind, itemId: f.itemId, qty: +f.qty, reason: f.reason, deliverableId: f.kind === 'wastage' && f.deliverableId ? f.deliverableId : undefined, storeId: f.storeId || undefined }), onSuccess: () => { toast.success('Submitted for approval'); qc.invalidateQueries({ queryKey: ['adjustments'] }); setOpen(false); }, onError: (e) => toast.error(e) });
   const cols = [
     { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">ADJ-{String(getValue()).padStart(4, '0')}</span> },
     { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.itemName}</p><p className="text-xs text-muted">{r.reason}</p></div> },
+    { header: 'Store', accessorKey: 'locationName', cell: ({ row: { original: r } }: any) => <div><p>{r.locationName ?? '—'}</p>{r.plantName && <p className="text-xs text-muted">{r.plantName}</p>}</div> },
     { header: 'Type', accessorKey: 'kind', cell: ({ getValue }: any) => <Badge tone={getValue() === 'increase' ? 'ok' : getValue() === 'wastage' ? 'warn' : 'bad'}>{getValue()}</Badge> },
     { header: 'Qty', accessorKey: 'qty', cell: ({ getValue }: any) => <span className="tabular">{num(getValue())}</span> },
     { header: 'Value', accessorKey: 'valueImpact', cell: ({ getValue }: any) => getValue() ? <span className={`tabular ${getValue() < 0 ? 'text-bad' : 'text-ok'}`}>{money(getValue())}</span> : '—' },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
-    { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => r.status === 'pending' && <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>{can('inventory.adjust_approve') && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}<Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button></div> },
+    { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => r.status === 'pending' && <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>{r.can?.decide && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}<Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button></div> },
   ];
   return (
     <>
-      <div className="mb-4 flex items-center justify-between"><p className="text-sm text-muted">Damage, loss, count corrections and wastage. Nothing moves until it is approved.</p>{can('inventory.adjust') && <Button onClick={() => { setF({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '' }); setOpen(true); }}><Repeat2 />New adjustment</Button>}</div>
+      <div className="mb-4 flex items-center justify-between"><p className="text-sm text-muted">Damage, loss, count corrections and wastage. Nothing moves until it is approved.</p>{can('inventory.adjust') && <Button onClick={() => { setF({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '', storeId: '' }); setOpen(true); }}><Repeat2 />New adjustment</Button>}</div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={setSel} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: PackageX, title: 'No adjustments' }} /><AdjustmentSheet a={sel && (data?.items.find((x: any) => x.id === sel.id) ?? sel)} onClose={() => setSel(null)} />
       <Modal open={open} onOpenChange={setOpen} title="Stock adjustment" footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button loading={create.isPending} disabled={!f.itemId || !+f.qty || !f.reason.trim() || (f.kind === 'wastage' && !f.deliverableId && false)} onClick={() => create.mutate()}>Submit</Button></>}>
         <div className="space-y-4">
           <Field label="Type"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[{ value: 'decrease', label: 'Decrease (damage / loss / count)' }, { value: 'increase', label: 'Increase (count correction)' }, { value: 'wastage', label: 'Wastage' }]} /></Field>
+          <Field label="Store" hint="The store whose stock is counted or written off"><Select allowEmpty emptyLabel="Main store" placeholder="Main store" value={f.storeId} onChange={(v) => setF({ ...f, storeId: v })} options={storeOptions} /></Field>
           <Field label="Item"><ItemPicker value={f.itemId} selectedLabel={f.label} onChange={(id, it) => setF({ ...f, itemId: id, label: it?.name ?? '' })} /></Field>
           {f.kind === 'wastage' && <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox clearable value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} placeholder="Optional" /></Field><Field label="Deliverable" hint="Wasted from material already issued to it"><Combobox clearable disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>}
           <div className="grid gap-4 sm:grid-cols-2"><Field label="Quantity"><Input type="number" min="0" step="any" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>{f.kind === 'increase' && <p className="self-end pb-2 text-xs text-muted">Added at the current average cost.</p>}</div>
@@ -202,7 +217,7 @@ export default function RequestsPage() {
     <>
       <PageHeader title="Material requests" description="Request, approve, fulfil and receive material." actions={can('inventory.request') && <Button onClick={() => setCreating(true)}><Plus />New request</Button>} />
       <Tabs value={tab} onValueChange={(t) => setSp({ tab: t })}>
-        <TabsList><TabsTrigger value="requests">Requests</TabsTrigger><TabsTrigger value="receipts">To receive</TabsTrigger><TabsTrigger value="returns">Returns</TabsTrigger>{can('inventory.adjust', 'inventory.adjust_approve') && <TabsTrigger value="adjustments">Adjustments</TabsTrigger>}</TabsList>
+        <TabsList><TabsTrigger value="requests">Requests</TabsTrigger><TabsTrigger value="receipts">To receive</TabsTrigger><TabsTrigger value="returns">Returns</TabsTrigger>{can('inventory.adjust', 'inventory.adjust_approve', 'inventory.plant_head', 'inventory.store_manager') && <TabsTrigger value="adjustments">Adjustments</TabsTrigger>}</TabsList>
         <TabsContent value="requests"><RequestsTab /></TabsContent><TabsContent value="receipts"><ReceiptsTab /></TabsContent><TabsContent value="returns"><ReturnsTab /></TabsContent><TabsContent value="adjustments"><AdjustmentsTab /></TabsContent>
       </Tabs>
       <NewRequest open={creating} onClose={() => { setCreating(false); if (sp.get('new')) { sp.delete('new'); sp.delete('deliverable'); setSp(sp); } }} preset={{ deliverableId: sp.get('deliverable') ?? undefined }} />

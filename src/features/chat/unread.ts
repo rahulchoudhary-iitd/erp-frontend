@@ -10,6 +10,7 @@ export interface ChatUnread { total: number; conversations: number; muted: numbe
 
 export { away, canAskDesktop, desktopAlertsOn, setDesktopAlerts, showDesktop } from '@/lib/alerts';
 import { away, desktopAlertsOn, showDesktop } from '@/lib/alerts';
+import { pushActive } from '@/lib/push';
 
 /** this person's alert setting for an area, from the cached preferences (on until they say otherwise) */
 export const areaOn = (qc: ReturnType<typeof useQueryClient>, key: string) => qc.getQueryData<any>(['notif-prefs'])?.categories?.find((c: any) => c.key === key)?.push !== false;
@@ -44,8 +45,9 @@ export function useChatUnread() {
     const body = m.text || 'Sent a file';
     if (!areaOn(qc, 'chat')) return;
     if (away()) { alert(title, body, e.conversationId); return; }
-    // looking at the app but not at this chat: a toast that opens it
-    if (window.location.pathname !== `/chat/${e.conversationId}`) toast.action(title, body.length > 120 ? `${body.slice(0, 120)}…` : body, 'Open', () => nav(`/chat/${e.conversationId}`), `chat-${e.conversationId}`);
+    // looking at the app but not at this chat: a toast that opens it - unless push is on in this browser, then the
+    // system notification already shows it
+    if (!pushActive() && window.location.pathname !== `/chat/${e.conversationId}`) toast.action(title, body.length > 120 ? `${body.slice(0, 120)}…` : body, 'Open', () => nav(`/chat/${e.conversationId}`), `chat-${e.conversationId}`);
   });
   const prev = useRef<number | null>(null);
   useEffect(() => {

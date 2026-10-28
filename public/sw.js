@@ -9,9 +9,11 @@ self.addEventListener('push', (event) => {
   let p = {};
   try { p = event.data ? event.data.json() : {}; } catch { p = { title: event.data && event.data.text() }; }
   event.waitUntil((async () => {
-    // someone is looking at the app: it shows its own in-app pop-up, so stay quiet
+    // stay quiet only when the person is already looking at exactly this page (e.g. the chat the message is in);
+    // anywhere else - another page of the app, another app, no tab at all - the notification shows
+    const target = new URL(p.url || '/', self.location.origin);
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (wins.some((w) => w.focused && w.visibilityState === 'visible')) return;
+    if (wins.some((w) => w.focused && w.visibilityState === 'visible' && new URL(w.url).pathname === target.pathname)) return;
 
     const tag = p.tag || 'notif-other';
     const now = Date.now();

@@ -17,7 +17,7 @@ import { DropdownContent, DropdownItem, DropdownLabel, DropdownMenu, DropdownSep
 import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/misc';
 import { useChatUnread } from '@/features/chat/unread';
 import { away, desktopAlertsOn, showDesktop } from '@/lib/alerts';
-import { enablePush, registerWorker } from '@/lib/push';
+import { enablePush, pushActive, registerWorker } from '@/lib/push';
 import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
 import { useToast } from '@/lib/toast';
 
@@ -88,7 +88,7 @@ function Notifications() {
     if (away()) {
       // a mention also arrives as a chat message, which raises its own alert
       if (n.type !== 'chat.mention') showDesktop(n.title ?? 'Notification', n.body ?? undefined, `notif-${n.category ?? 'other'}`, () => { if (n.link) nav(n.link); }, CATEGORY_LABEL[n.category] ?? 'new');
-    } else if (n.type !== 'chat.mention' || !window.location.pathname.startsWith(n.link ?? '~')) toast.info(n.title ?? 'Notification', n.body ?? undefined);
+    } else if (!pushActive() && (n.type !== 'chat.mention' || !window.location.pathname.startsWith(n.link ?? '~'))) toast.info(n.title ?? 'Notification', n.body ?? undefined); // with push on, the system notification shows it
   });
   const n = count.data?.unread ?? 0;
   const read = async (id: string, link?: string) => { await api.post(`/notifications/${id}/read`); count.refetch(); list.refetch(); if (link) { setOpen(false); nav(link); } };

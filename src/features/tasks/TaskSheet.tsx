@@ -47,7 +47,7 @@ function WorkLog({ task, refresh }: { task: any; refresh: () => void }) {
   return (
     <div className="space-y-5 p-5">
       <div className="rounded-xl border p-4"><p className="mb-2 text-sm font-semibold">Time tracking</p><TimeBar logged={task.loggedMinutes ?? 0} estimate={task.estimateMinutes} /></div>
-      {hasModule('timetracking') && can('time.self') && <Button variant="outline" loading={timer.isPending} onClick={() => timer.mutate()}><Play />Start a timer on this task</Button>}
+      {hasModule('timetracking') && can('time.self') && task.assigneeId === me?.user.id && <Button variant="outline" loading={timer.isPending} onClick={() => timer.mutate()}><Play />Start a timer on this task</Button>}
       <form className="grid gap-3 rounded-xl bg-surface-2/50 p-4 sm:grid-cols-[8rem_10rem_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); if (minutes) add.mutate(); }}>
         <Field label="Time spent" error={f.spent && !minutes ? 'Try 1h 30m' : undefined}><Input value={f.spent} placeholder="1h 30m" onChange={(e) => setF({ ...f, spent: e.target.value })} /></Field>
         <Field label="Date"><DatePicker value={f.date} max={todayYmd()} onChange={(v) => setF({ ...f, date: v })} /></Field>

@@ -49,13 +49,12 @@ export default function TimePage() {
   const [ym, setYm] = useState({ y: d0.getFullYear(), m: d0.getMonth() + 1 });
   const { can, hasModule } = useAuth();
   const [title, setTitle] = useState('');
-  const [task, setTask] = useState('');
   const tasksOn = hasModule('tasks') && can('tasks.use', 'tasks.view_all', 'tasks.manage');
   const entries = useQuery({ queryKey: ['time', 'mine', ym], queryFn: () => api.get<any[]>('/time/mine', { year: ym.y, month: ym.m }), refetchInterval: 60_000 });
   const cal = useQuery({ queryKey: ['time', 'cal', ym], queryFn: () => api.get<any[]>('/time/calendar', { year: ym.y, month: ym.m }) });
-  const tasks = useQuery({ queryKey: ['tasks', 'options'], queryFn: () => api.get<any[]>('/tasks/options'), enabled: tasksOn });
+  const tasks = useQuery({ queryKey: ['tasks', 'options', 'mine'], queryFn: () => api.get<any[]>('/tasks/options', { mine: true }), enabled: tasksOn });
   const done = () => { qc.invalidateQueries({ queryKey: ['time'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }); };
-  const start = useMutation({ mutationFn: () => api.post('/time/timers', { title: title.trim() || undefined, taskId: task || undefined }), onSuccess: () => { setTitle(''); setTask(''); done(); qc.invalidateQueries({ queryKey: ['task'] }); }, onError: (e) => toast.error(e) });
+  const start = useMutation({ mutationFn: (body: { title?: string; taskId?: string }) => api.post('/time/timers', body), onSuccess: () => { setTitle(''); done(); qc.invalidateQueries({ queryKey: ['task'] }); }, onError: (e) => toast.error(e) });
   const act = useMutation({ mutationFn: ({ id, a }: { id: string; a: string }) => api.post(`/time/timers/${id}/${a}`), onSuccess: done, onError: (e) => toast.error(e) });
   const active = entries.data?.find((e) => e.status === 'active');
   // unfinished timers (running or on hold) are listed on their own at the top, whatever month they started in
@@ -83,11 +82,22 @@ export default function TimePage() {
                 <div className="flex gap-2"><Button variant="outline" onClick={() => act.mutate({ id: active.id, a: 'hold' })}><Pause />Hold</Button><Button onClick={() => act.mutate({ id: active.id, a: 'complete' })}><Square />Complete</Button></div>
               </div>
             ) : (
-              <form className="flex flex-wrap items-end gap-3 p-5" onSubmit={(e) => { e.preventDefault(); if (title.trim() || task) start.mutate(); }}>
-                <div className="min-w-[14rem] flex-1"><p className="mb-1.5 text-[13px] font-medium">What are you working on?</p><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={task ? 'Same as the task (or describe it)' : 'Describe the work…'} /></div>
-                {tasksOn && <div className="w-72"><p className="mb-1.5 text-[13px] font-medium">Task <span className="font-normal text-muted">(optional)</span></p><Combobox clearable value={task} onChange={setTask} options={(tasks.data ?? []).map((t) => ({ value: t.id, label: `${t.key} ${t.title}`, hint: t.mine ? 'Assigned to you' : t.project ?? undefined }))} placeholder="Not linked" /></div>}
-                <Button type="submit" size="lg" loading={start.isPending} disabled={!title.trim() && !task}><Play />Start timer</Button>
-              </form>
+              <div>
+                <form className="flex flex-wrap items-end gap-3 p-5" onSubmit={(e) => { e.preventDefault(); if (title.trim()) start.mutate({ title: title.trim() }); }}>
+                  <div className="min-w-[14rem] flex-1"><p className="mb-1.5 text-[13px] font-medium">What are you working on?</p><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Describe the work…" /></div>
+                  <Button type="submit" size="lg" loading={start.isPending && !start.variables?.taskId} disabled={!title.trim()}><Play />Start timer</Button>
+                </form>
+                {tasksOn && !!tasks.data?.length && (
+                  <div className="border-t px-5 py-4">
+                    <p className="mb-2 text-[13px] font-medium">Or start on a task assigned to you</p>
+                    <ul className="max-h-56 divide-y overflow-y-auto rounded-lg border">
+                      {tasks.data.map((t) => (
+                        <li key={t.id} className="flex items-center gap-3 px-3 py-2"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium"><span className="mr-2 font-mono text-xs text-muted">{t.key}</span>{t.title}</p>{t.project && <p className="truncate text-xs text-muted">{t.project}</p>}</div><Button size="sm" variant="outline" loading={start.isPending && start.variables?.taskId === t.id} onClick={() => start.mutate({ taskId: t.id })}><Play />Start</Button></li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             )}
           </Card>
           {!!unfinished.length && <>

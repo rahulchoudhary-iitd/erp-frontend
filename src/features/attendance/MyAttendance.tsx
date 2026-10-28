@@ -146,7 +146,8 @@ export default function MyAttendance() {
             <div className="grid grid-cols-7 gap-px bg-border">
               {isLoading ? Array.from({ length: 35 }).map((_, i) => <div key={i} className="min-h-[5.25rem] bg-surface p-2"><Skeleton className="h-4 w-6" /></div>) : cells.map((d, i) => {
                 if (!d) return <div key={`b${i}`} className="min-h-[5.25rem] bg-surface-2/40" />;
-                const st = DAY_STATUS[d.status] ?? DAY_STATUS.na;
+                const regularised = (d.excused?.in || d.excused?.out) && ['present', 'grace'].includes(d.status);
+                const st = DAY_STATUS[regularised ? 'regularised' : d.status] ?? DAY_STATUS.na;
                 const dayNum = +d.date.slice(8);
                 return (
                   <button key={d.date} onClick={() => setSelDay(d)} className={cn('group relative flex min-h-[5.75rem] flex-col items-stretch overflow-hidden p-2 pl-3 text-left transition hover:brightness-95 dark:hover:brightness-125', st.fill, d.date === today && 'ring-2 ring-inset ring-brand')}>
@@ -154,7 +155,7 @@ export default function MyAttendance() {
                     <span className={cn('absolute inset-y-0 left-0 w-1', st.dot)} />
                     <span className="flex items-center justify-between gap-1"><span className={cn('text-sm font-semibold tabular', d.date === today && 'text-brand')}>{dayNum}</span>{st.code && <span className={cn('flex h-5 min-w-5 items-center justify-center rounded px-1 text-[10px] font-bold', st.cell, st.text)}>{st.code}</span>}</span>
                     {!['upcoming', 'na'].includes(d.status) && <span className={cn('mt-0.5 truncate text-[11px] font-semibold', st.text)}>{st.label}</span>}
-                    {(d.firstIn || d.lastOut || d.excused?.in || d.excused?.out) && <span className="mt-auto pt-1.5 text-[10.5px] leading-snug text-fg/80 tabular"><span className="block whitespace-nowrap">In {d.excused?.in ? <span className="font-medium text-brand-strong">Regularised</span> : d.firstIn ? hm12(d.firstIn) : '—'}</span><span className="block whitespace-nowrap">Out {d.excused?.out ? <span className="font-medium text-brand-strong">Regularised</span> : d.lastOut ? hm12(d.lastOut) : '—'}</span></span>}
+                    {(d.firstIn || d.lastOut) && <span className="mt-auto pt-1.5 text-[10.5px] leading-snug text-fg/80 tabular"><span className="block whitespace-nowrap">In {d.firstIn ? hm12(d.firstIn) : '—'}</span><span className="block whitespace-nowrap">Out {d.lastOut ? hm12(d.lastOut) : '—'}</span></span>}
                     {d.holiday && <span className="mt-auto truncate pt-1 text-[10px] font-medium text-violet-600 dark:text-violet-300">{d.holiday}</span>}
                     {!d.holiday && d.leave && <span className="mt-auto truncate pt-1 text-[10px] font-medium text-brand-strong">{d.leave.name}</span>}
                     {d.absentFraction > 0 && d.status !== 'leave' && <span className="absolute bottom-1.5 right-2 text-[10px] font-semibold text-bad">−{d.absentFraction}</span>}
@@ -162,7 +163,7 @@ export default function MyAttendance() {
                 );
               })}
             </div>
-            <div className="flex flex-wrap gap-x-5 gap-y-2 border-t p-4">{LEGEND.map((k) => <span key={k} className="flex items-center gap-2 text-xs text-muted"><span className={cn('relative flex h-5 w-6 items-center justify-center overflow-hidden rounded pl-1 text-[10px] font-bold', DAY_STATUS[k].fill, DAY_STATUS[k].text)}><span className={cn('absolute inset-y-0 left-0 w-1', DAY_STATUS[k].dot)} />{DAY_STATUS[k].code}</span>{DAY_STATUS[k].label}</span>)}</div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 border-t p-4">{[...LEGEND, 'regularised' as const].map((k) => <span key={k} className="flex items-center gap-2 text-xs text-muted"><span className={cn('relative flex h-5 w-6 items-center justify-center overflow-hidden rounded pl-1 text-[10px] font-bold', DAY_STATUS[k].fill, DAY_STATUS[k].text)}><span className={cn('absolute inset-y-0 left-0 w-1', DAY_STATUS[k].dot)} />{DAY_STATUS[k].code}</span>{DAY_STATUS[k].label}</span>)}</div>
           </Card>
         </div>
         <div className="space-y-6">

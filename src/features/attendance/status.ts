@@ -2,6 +2,8 @@
 export const DAY_STATUS: Record<string, { label: string; dot: string; cell: string; fill: string; text: string; code: string }> = {
   present: { label: 'Present', dot: 'bg-ok', cell: 'bg-ok-soft/70', fill: 'bg-ok/20', text: 'text-ok', code: 'P' },
   grace: { label: 'Present (grace)', dot: 'bg-info', cell: 'bg-info-soft/70', fill: 'bg-info/20', text: 'text-info', code: 'G' },
+  // shown on a day whose arrival or departure was regularised (looks like grace, since it is also a forgiven day)
+  regularised: { label: 'Regularised', dot: 'bg-info', cell: 'bg-info-soft/70', fill: 'bg-info/20', text: 'text-info', code: 'R' },
   short: { label: 'Short day', dot: 'bg-warn', cell: 'bg-warn-soft/80', fill: 'bg-warn/25', text: 'text-warn', code: 'S' },
   absent: { label: 'Absent', dot: 'bg-bad', cell: 'bg-bad-soft/70', fill: 'bg-bad/20', text: 'text-bad', code: 'A' },
   missing_punch: { label: 'Missing punch', dot: 'bg-warn', cell: 'bg-warn-soft/80', fill: 'bg-warn/25', text: 'text-warn', code: 'M' },

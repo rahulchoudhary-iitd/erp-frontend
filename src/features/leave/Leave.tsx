@@ -22,6 +22,7 @@ import { fmtDate, fmtDateTime, toYmd } from '@/lib/format';
 import { idOf, usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { addDays } from 'date-fns';
+import { ReportsToNote, useManager } from '@/components/ReportsTo';
 
 function ApplyModal({ open, onClose, balances }: { open: boolean; onClose: () => void; balances: any[] }) {
   const toast = useToast();
@@ -29,10 +30,14 @@ function ApplyModal({ open, onClose, balances }: { open: boolean; onClose: () =>
   const [f, setF] = useState<any>({ leaveTypeId: '', startDate: toYmd(new Date()), endDate: toYmd(new Date()), half: '', reason: '' });
   useEffect(() => { if (open) setF({ leaveTypeId: balances[0]?.leaveTypeId ?? '', startDate: toYmd(new Date()), endDate: toYmd(new Date()), half: '', reason: '' }); }, [open]);
   const bal = balances.find((b) => b.leaveTypeId === f.leaveTypeId);
-  const m = useMutation({ mutationFn: () => api.post('/leave/requests', { leaveTypeId: f.leaveTypeId, startDate: f.startDate, endDate: f.half ? f.startDate : f.endDate, halfDay: f.half || undefined, reason: f.reason }), onSuccess: () => { toast.success('Leave requested', 'Your manager has been notified.'); qc.invalidateQueries({ queryKey: ['leave'] }); onClose(); }, onError: (e) => toast.error(e) });
+  const { ok: hasManager } = useManager();
+  // leave that is approved automatically does not need anyone; everything else goes to the person you report to
+  const needsManager = bal?.requiresApproval !== false;
+  const blocked = needsManager && !hasManager;
+  const m = useMutation({ mutationFn: () => api.post('/leave/requests', { leaveTypeId: f.leaveTypeId, startDate: f.startDate, endDate: f.half ? f.startDate : f.endDate, halfDay: f.half || undefined, reason: f.reason }), onSuccess: () => { toast.success('Leave requested', needsManager ? 'The person you report to has been notified.' : undefined); qc.invalidateQueries({ queryKey: ['leave'] }); onClose(); }, onError: (e) => toast.error(e) });
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Request leave" description="Weekly offs and holidays inside the range are not counted."
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.leaveTypeId || !f.reason.trim()} onClick={() => m.mutate()}>Submit request</Button></>}>
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.leaveTypeId || !f.reason.trim() || blocked} onClick={() => m.mutate()}>Submit request</Button></>}>
       <div className="space-y-4">
         <Field label="Leave type"><Select value={f.leaveTypeId} onChange={(v) => setF({ ...f, leaveTypeId: v })} options={balances.map((b) => ({ value: b.leaveTypeId, label: b.name, hint: b.unlimited ? 'unlimited' : `${b.available} left` }))} /></Field>
         <div className="grid grid-cols-2 gap-3"><Field label={f.half ? 'Date' : 'From'}><DatePicker value={f.startDate} onChange={(v) => setF({ ...f, startDate: v, endDate: f.endDate < v ? v : f.endDate })} /></Field>{!f.half && <Field label="To"><DatePicker value={f.endDate} min={f.startDate} onChange={(v) => setF({ ...f, endDate: v })} /></Field>}</div>
@@ -40,6 +45,7 @@ function ApplyModal({ open, onClose, balances }: { open: boolean; onClose: () =>
         {f.half && <Field label="Which half"><Select value={f.half} onChange={(v) => setF({ ...f, half: v })} options={[{ value: 'first', label: 'First half' }, { value: 'second', label: 'Second half' }]} /></Field>}
         {bal && !bal.unlimited && <p className="rounded-lg bg-surface-2 p-3 text-sm text-muted">You have <b className="text-fg">{bal.available}</b> day(s) of {bal.name} available.</p>}
         <Field label="Reason" required><Textarea rows={3} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
+        {needsManager ? <ReportsToNote what="a leave request" /> : <p className="text-sm text-muted">{bal?.name} is approved automatically.</p>}
       </div>
     </Modal>
   );

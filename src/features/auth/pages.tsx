@@ -12,6 +12,8 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useToast } from '@/lib/toast';
 import { AuthLayout } from './AuthLayout';
+import { ReportsToNote } from '@/components/ReportsTo';
+import { Avatar } from '@/components/ui/misc';
 
 const PasswordInput = forwardRef<HTMLInputElement, React.ComponentProps<typeof Input>>(function PasswordInput(props, ref) {
   const [show, setShow] = useState(false);
@@ -99,6 +101,15 @@ export function AccountPage() {
   return (
     <div className="mx-auto max-w-xl space-y-6">
       <div><h1 className="text-2xl font-semibold tracking-tight">Account</h1><p className="mt-1 text-sm text-muted">{me?.user.name} · {me?.user.email}</p></div>
+      {me?.kind === 'user' && (
+        <div className="card space-y-3 p-5">
+          <h2 className="font-semibold">Reports to</h2>
+          {me.user.manager ? (
+            <div className="flex items-center gap-3"><Avatar name={me.user.manager.name} size={40} /><div><p className="font-medium">{me.user.manager.name}{me.user.manager.active === false && <span className="ml-2 text-xs font-normal text-bad">no longer active</span>}</p><p className="text-sm text-muted">{[me.user.manager.designation, me.user.manager.email].filter(Boolean).join(' · ')}</p></div></div>
+          ) : <p className="text-sm text-muted">Nobody is set yet.</p>}
+          <ReportsToNote what="leave and regularisation requests" />
+        </div>
+      )}
       <form className="card space-y-4 p-5" onSubmit={f.handleSubmit(async (v) => { try { await api.post('/auth/change-password', v); toast.success('Password changed'); f.reset(); } catch (e) { toast.error(e); } })}>
         <h2 className="font-semibold">Change password</h2>
         <Field label="Current password" error={f.formState.errors.currentPassword?.message}><PasswordInput autoComplete="current-password" {...f.register('currentPassword')} /></Field>

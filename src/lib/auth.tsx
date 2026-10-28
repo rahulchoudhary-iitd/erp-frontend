@@ -8,7 +8,7 @@ import { applyBrand } from './theme';
 export interface NavItem { key: string; label: string; path: string; icon: string; section?: string; module?: string }
 export interface Bootstrap {
   kind: 'superadmin' | 'user';
-  user: { id: string; name: string; email: string; designation?: string; departmentId?: string | null; managerId?: string | null; role?: { id: string; name: string; isSystem: boolean } | null };
+  user: { id: string; name: string; email: string; designation?: string; departmentId?: string | null; managerId?: string | null; manager?: { id: string; name: string; designation?: string | null; email?: string; active?: boolean } | null; role?: { id: string; name: string; isSystem: boolean } | null };
   enterprise?: { id: string; name: string; slug: string; branding: { logoUrl?: string; primaryColor?: string }; settings: { timezone: string; currency: string; locale: string; defaultTaxPercent: number; standardHoursPerDay: number } };
   permissions: string[];
   modules: Array<{ key: string; name: string }>;

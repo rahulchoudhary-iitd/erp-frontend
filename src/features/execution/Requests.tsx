@@ -43,7 +43,8 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
   const [lines, setLines] = useState<any[]>([blank]);
   const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const over = (l: any) => { const b = lineOf(l.itemId); return !!b && +l.qty > b.remaining + 1e-9; };
-  const valid = !!site && approved && lines.some((l) => l.itemId && +l.qty > 0) && !lines.some(over);
+  const siteRow = mySites.find((x) => x.projectId === site);
+  const valid = !!site && !!siteRow?.managerId && approved && lines.some((l) => l.itemId && +l.qty > 0) && !lines.some(over);
   const m = useMutation({
     mutationFn: () => api.post('/execution/requests', { projectId: site, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty, notes: l.notes || undefined, image: l.image ?? undefined })) }),
     onSuccess: (r) => { toast.success('Request sent to the project manager'); qc.invalidateQueries({ queryKey: ['exec-requests'] }); qc.invalidateQueries({ queryKey: ['exec-boq'] }); setLines([blank]); onClose(); nav(`/execution/requests/${idOf(r)}`); }, onError: (e) => toast.error(e),
@@ -57,6 +58,7 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
         {!mySites.length && !sites.isLoading ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">You are not the supervisor of any site. Ask an administrator to assign you.</p> : (
           <Field label="Site"><Combobox value={site} onChange={(v) => { setProjectId(v); setLines([blank]); }} options={mySites.map((s) => ({ value: s.projectId, label: s.name }))} placeholder="Choose site" /></Field>
         )}
+        {site && !siteRow?.managerId && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no project manager assigned, so nobody could approve the request. Ask an administrator to assign one in Sites & stock.</p>}
         {site && !boq.isLoading && !approved && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no approved BOQ yet, so nothing can be requested. Ask for the BOQ to be prepared and approved.</p>}
         {approved && (
           <div className="space-y-2">

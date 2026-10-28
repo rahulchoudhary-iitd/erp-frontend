@@ -19,6 +19,7 @@ import { cn } from '@/lib/cn';
 import { fmtDate, hm12, minutesLabel, toYmd } from '@/lib/format';
 import { usePeople } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
+import { ReportsToNote, useManager } from '@/components/ReportsTo';
 import CheckInCard from './CheckInCard';
 import { DAY_STATUS, LEGEND } from './status';
 
@@ -26,11 +27,12 @@ function DaySheet({ day, userId, onClose, canAdjust, isMe, canRequest }: { day: 
   const toast = useToast();
   const qc = useQueryClient();
   const [mode, setMode] = useState<'view' | 'reg' | 'punch' | 'deduct'>('view');
+  const { ok: hasManager } = useManager();
   const [f, setF] = useState<any>({ type: 'in', inTime: '09:30', outTime: '18:30', reason: '', time: '09:30', fraction: '0.5' });
   useEffect(() => { setMode('view'); }, [day?.date]);
   const punches = useQuery({ queryKey: ['punches', userId, day?.date], queryFn: () => api.get<any[]>('/attendance/punches', { userId, date: day.date }), enabled: !!day });
   const done = () => { qc.invalidateQueries({ queryKey: ['attendance'] }); qc.invalidateQueries({ queryKey: ['punches'] }); qc.invalidateQueries({ queryKey: ['regs'] }); setMode('view'); };
-  const reg = useMutation({ mutationFn: () => api.post('/attendance/regularisations', { date: day.date, type: f.type, inTime: f.type !== 'out' ? f.inTime : undefined, outTime: f.type !== 'in' ? f.outTime : undefined, reason: f.reason }), onSuccess: () => { toast.success('Request sent to your approver'); done(); }, onError: (e) => toast.error(e) });
+  const reg = useMutation({ mutationFn: () => api.post('/attendance/regularisations', { date: day.date, type: f.type, inTime: f.type !== 'out' ? f.inTime : undefined, outTime: f.type !== 'in' ? f.outTime : undefined, reason: f.reason }), onSuccess: () => { toast.success('Request sent to the person you report to'); done(); }, onError: (e) => toast.error(e) });
   const punch = useMutation({ mutationFn: () => api.post('/attendance/punches', { userId, date: day.date, time: f.time, note: f.reason || undefined }), onSuccess: () => { toast.success('Punch added'); done(); }, onError: (e) => toast.error(e) });
   const ded = useMutation({ mutationFn: () => api.post('/attendance/deductions', { userId, date: day.date, fraction: +f.fraction, reason: f.reason }), onSuccess: () => { toast.success('Deduction recorded'); done(); }, onError: (e) => toast.error(e) });
   const delPunch = useMutation({ mutationFn: (id: string) => api.del(`/attendance/punches/${id}`), onSuccess: done, onError: (e) => toast.error(e) });
@@ -79,10 +81,11 @@ function DaySheet({ day, userId, onClose, canAdjust, isMe, canRequest }: { day: 
         {mode === 'reg' && (
           <div className="space-y-4 rounded-xl border bg-surface-2/40 p-4">
             <p className="text-sm font-semibold">Regularise this day</p>
+            <ReportsToNote what="a regularisation request" />
             <Field label="What should be excused?"><Select value={f.type} onChange={(v) => setF({ ...f, type: v })} options={[{ value: 'in', label: 'Late arrival / missed in-punch' }, { value: 'out', label: 'Early exit / missed out-punch' }, { value: 'both', label: 'Both' }]} /></Field>
             <div className="grid grid-cols-2 gap-3">{f.type !== 'out' && <Field label="Actual arrival"><Input type="time" value={f.inTime} onChange={(e) => setF({ ...f, inTime: e.target.value })} /></Field>}{f.type !== 'in' && <Field label="Actual departure"><Input type="time" value={f.outTime} onChange={(e) => setF({ ...f, outTime: e.target.value })} /></Field>}</div>
             <Field label="Reason" required><Textarea rows={2} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. Device was offline at the gate" /></Field>
-            <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setMode('view')}>Cancel</Button><Button loading={reg.isPending} disabled={!f.reason.trim()} onClick={() => reg.mutate()}>Send request</Button></div>
+            <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setMode('view')}>Cancel</Button><Button loading={reg.isPending} disabled={!f.reason.trim() || !hasManager} onClick={() => reg.mutate()}>Send request</Button></div>
           </div>
         )}
         {mode === 'punch' && (

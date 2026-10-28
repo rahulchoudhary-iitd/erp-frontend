@@ -225,6 +225,7 @@ export function AppShell() {
               </DropdownTrigger>
               <DropdownContent align="end" className="w-60">
                 <DropdownLabel>{me?.user.email}</DropdownLabel>
+                {me?.kind === 'user' && <DropdownLabel className="pt-0 font-normal">{me.user.manager ? <>Reports to <b className="font-medium text-fg">{me.user.manager.name}</b></> : <span className="text-warn">Reports to: not set</span>}</DropdownLabel>}
                 <DropdownSeparator />
                 <DropdownItem onSelect={() => nav('/account')}><KeyRound />Account &amp; password</DropdownItem>
                 <DropdownItem destructive onSelect={() => logout()}><LogOut />Sign out</DropdownItem>

@@ -114,7 +114,7 @@ export default function PeoplePage() {
     { header: 'Person', accessorKey: 'name', cell: ({ row: { original: u } }: any) => (<div className="flex items-center gap-3"><Avatar name={u.name} size={34} /><div className="min-w-0"><p className="truncate font-medium">{u.name}</p><p className="truncate text-xs text-muted">{u.designation || u.email}</p></div></div>) },
     { header: 'Role', accessorKey: 'roleId', enableSorting: false, cell: ({ getValue }: any) => roleName.get(String(getValue())) ?? '—' },
     { header: 'Department', accessorKey: 'departmentId', enableSorting: false, cell: ({ getValue }: any) => (getValue() ? deptName.get(String(getValue())) ?? '—' : <span className="text-subtle">—</span>) },
-    { header: 'Reports to', accessorKey: 'managerId', enableSorting: false, cell: ({ getValue }: any) => (getValue() ? nameOf(String(getValue())) : <span className="text-subtle">—</span>) },
+    { header: 'Reports to', accessorKey: 'managerId', enableSorting: false, cell: ({ getValue, row }: any) => (getValue() ? nameOf(String(getValue())) : row.original.status === 'disabled' ? <span className="text-subtle">—</span> : <span className="text-xs font-medium text-warn" title="Their leave and regularisation requests are blocked until this is set">Not set</span>) },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
     ...(manage ? [{ header: '', id: 'actions', enableSorting: false, meta: { className: 'w-10' }, cell: ({ row: { original: u } }: any) => (
       <DropdownMenu><DropdownTrigger asChild><Button variant="ghost" size="icon-sm" onClick={(e) => e.stopPropagation()} aria-label="Actions"><MoreHorizontal /></Button></DropdownTrigger>

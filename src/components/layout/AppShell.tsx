@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, ChevronsLeft, KeyRound, LogOut, Menu, Moon, Search, Sun } from 'lucide-react';
+import { Bell, ChevronsLeft, KeyRound, LogOut, Menu, MessagesSquare, Moon, Search, Sun } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, logoSrc } from '@/lib/api';
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { DropdownContent, DropdownItem, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui/menus';
 import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/misc';
+import { useChatUnread } from '@/features/chat/unread';
 
 function Brand({ collapsed }: { collapsed?: boolean }) {
   const { me } = useAuth();
@@ -29,7 +30,7 @@ function Brand({ collapsed }: { collapsed?: boolean }) {
   );
 }
 
-function Sidebar({ nav, collapsed, onNavigate }: { nav: NavItem[]; collapsed?: boolean; onNavigate?: () => void }) {
+function Sidebar({ nav, collapsed, onNavigate, badges = {} }: { nav: NavItem[]; collapsed?: boolean; onNavigate?: () => void; badges?: Record<string, number> }) {
   const sections = useMemo(() => {
     const out: Array<{ name: string; items: NavItem[] }> = [];
     for (const n of nav) {
@@ -50,8 +51,9 @@ function Sidebar({ nav, collapsed, onNavigate }: { nav: NavItem[]; collapsed?: b
               const link = (
                 <NavLink to={n.path} end={n.path === '/'} onClick={onNavigate}
                   className={({ isActive }) => cn('group flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors', collapsed && 'justify-center', isActive ? 'bg-brand-soft text-brand-strong' : 'text-muted hover:bg-surface-2 hover:text-fg')}>
-                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                  <span className="relative"><Icon className="h-[18px] w-[18px] shrink-0" />{collapsed && badges[n.key] > 0 && <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-bad" />}</span>
                   {!collapsed && <span className="truncate">{n.label}</span>}
+                  {!collapsed && badges[n.key] > 0 && <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-bad px-1.5 text-[11px] font-bold text-white">{badges[n.key] > 99 ? '99+' : badges[n.key]}</span>}
                 </NavLink>
               );
               return <li key={n.key}>{collapsed ? <Tooltip content={n.label} side="right">{link}</Tooltip> : link}</li>;
@@ -134,10 +136,12 @@ export function AppShell() {
   useEffect(() => { setMobileOpen(false); window.scrollTo(0, 0); }, [loc.pathname]);
   // the browser tab shows the signed-in enterprise; sign-in pages and the platform admin keep the product name
   const entName = me?.enterprise?.name;
+  const chatUnread = useChatUnread();
   useEffect(() => {
-    document.title = entName || 'Spine Infratech';
+    document.title = `${chatUnread ? `(${chatUnread > 99 ? '99+' : chatUnread}) ` : ''}${entName || 'Spine Infratech'}`;
     return () => { document.title = 'Spine Infratech'; };
-  }, [entName]);
+  }, [entName, chatUnread]);
+  const badges = { chat: chatUnread };
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
     window.addEventListener('keydown', h);
@@ -152,7 +156,7 @@ export function AppShell() {
       {desktop && (
         <aside className={cn('no-print sticky top-0 hidden h-dvh shrink-0 flex-col border-r bg-surface transition-[width] duration-200 lg:flex', showCollapsed ? 'w-[68px]' : 'w-64')}>
           <Brand collapsed={showCollapsed} />
-          <Sidebar nav={items} collapsed={showCollapsed} />
+          <Sidebar nav={items} collapsed={showCollapsed} badges={badges} />
           <div className="border-t p-2"><Button variant="ghost" size="sm" className="w-full justify-start text-muted" onClick={() => setCollapsed(!collapsed)}><ChevronsLeft className={cn('transition-transform', showCollapsed && 'rotate-180')} />{!showCollapsed && 'Collapse'}</Button></div>
         </aside>
       )}
@@ -161,7 +165,7 @@ export function AppShell() {
           <>
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-40 bg-slate-950/50" onClick={() => setMobileOpen(false)} />
             <motion.aside initial={{ x: -280 }} animate={{ x: 0 }} exit={{ x: -280 }} transition={{ type: 'tween', duration: 0.18 }} className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r bg-surface shadow-pop">
-              <Brand /><Sidebar nav={items} onNavigate={() => setMobileOpen(false)} />
+              <Brand /><Sidebar nav={items} badges={badges} onNavigate={() => setMobileOpen(false)} />
             </motion.aside>
           </>
         )}
@@ -175,6 +179,11 @@ export function AppShell() {
           </button>
           <div className="ml-auto flex items-center gap-1">
             <Tooltip content={theme === 'dark' ? 'Light mode' : 'Dark mode'}><Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">{theme === 'dark' ? <Sun /> : <Moon />}</Button></Tooltip>
+            {me?.kind === 'user' && items.some((i) => i.key === 'chat') && (
+              <Tooltip content="Chat"><Button variant="ghost" size="icon" aria-label="Chat" className="relative" onClick={() => nav('/chat')}>
+                <MessagesSquare />{chatUnread > 0 && <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-bad px-1 text-[10px] font-bold text-white">{chatUnread > 9 ? '9+' : chatUnread}</span>}
+              </Button></Tooltip>
+            )}
             {me?.kind === 'user' && <Notifications />}
             <Separator orientation="vertical" className="mx-1 h-6" />
             <DropdownMenu>
@@ -193,7 +202,7 @@ export function AppShell() {
             </DropdownMenu>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8"><Outlet /></main>
+        <main className={cn('mx-auto w-full flex-1', loc.pathname.startsWith('/chat') ? 'max-w-none p-0' : 'max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8')}><Outlet /></main>
       </div>
       <Palette open={palette} onOpenChange={setPalette} nav={items} />
     </div>

@@ -38,6 +38,7 @@ const InvoiceEditor = lazy(() => import('@/features/billing/Billing').then((m) =
 const InvoiceView = lazy(() => import('@/features/billing/Billing').then((m) => ({ default: m.InvoiceView })));
 const LabourPage = lazy(() => import('@/features/labour/Labour'));
 const ReportsPage = lazy(() => import('@/features/reports/Reports'));
+const ChatPage = lazy(() => import('@/features/chat/Chat'));
 const ContentPage = lazy(() => import('@/features/content/Content'));
 const SitesPage = lazy(() => import('@/features/execution/Sites'));
 const ExecRequestsPage = lazy(() => import('@/features/execution/Requests'));
@@ -83,6 +84,8 @@ export const router = createBrowserRouter([
           { path: 'settings', element: el(SettingsPage, { perms: ['settings.manage'] }) },
           { path: 'audit', element: el(AuditPage, { perms: ['audit.view'] }) },
           { path: 'notifications', element: el(NotificationsPage) },
+          { path: 'chat', element: el(ChatPage, { module: 'chat' }) },
+          { path: 'chat/:id', element: el(ChatPage, { module: 'chat' }) },
           { path: 'attendance', element: el(MyAttendance, { module: 'attendance', perms: ['attendance.self', 'attendance.team', 'attendance.view_all'] }) },
           { path: 'attendance/team', element: el(TeamAttendance, { module: 'attendance', perms: ['attendance.team', 'attendance.view_all'] }) },
           { path: 'attendance/regularisation', element: el(RegularisationPage, { module: 'attendance', perms: ['attendance.self', 'attendance.approve'] }) },

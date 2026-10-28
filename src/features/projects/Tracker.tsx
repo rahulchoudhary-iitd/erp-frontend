@@ -37,8 +37,8 @@ export default function TrackerEditor({ value, onChange, readOnly, templateMode 
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-surface-2/40 p-3">
         <span className="text-sm font-medium" title="All the stages a row can go through. Each row picks its own from this list.">Stages</span>
-        {cat.map((o) => <span key={o} className="inline-flex items-center gap-1 rounded-md bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-strong">{o}{!readOnly && <button aria-label={`Remove ${o}`} onClick={() => dropOpt(o)}><X className="h-3 w-3" /></button>}</span>)}
-        {!readOnly && <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); addOpt(); }}><Input className="h-7 w-40" placeholder="New stage name" value={newOpt} onChange={(e) => setNewOpt(e.target.value)} /><Button type="submit" size="sm" variant="outline"><Plus />Add</Button></form>}
+        {cat.map((o) => <span key={o} className="inline-flex items-center gap-1 rounded-md bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-strong">{o}{editStructure && <button aria-label={`Remove ${o}`} onClick={() => dropOpt(o)}><X className="h-3 w-3" /></button>}</span>)}
+        {editStructure && <form className="flex gap-1" onSubmit={(e) => { e.preventDefault(); addOpt(); }}><Input className="h-7 w-40" placeholder="New stage name" value={newOpt} onChange={(e) => setNewOpt(e.target.value)} /><Button type="submit" size="sm" variant="outline"><Plus />Add</Button></form>}
         {!templateMode && total.length > 0 && <span className="ml-auto text-xs text-muted">{done} of {total.length} items fully complete</span>}
       </div>
       {value.stages.map((st, si) => {
@@ -47,16 +47,16 @@ export default function TrackerEditor({ value, onChange, readOnly, templateMode 
           <section key={st.id} className="card overflow-hidden">
             <div className="flex items-center gap-2 border-b bg-surface-2/60 px-4 py-2.5">
               <button onClick={() => setOpen({ ...open, [st.id]: closed })} className="text-muted">{closed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</button>
-              {readOnly ? <h4 className="flex-1 text-sm font-semibold uppercase tracking-wide">{st.code && <span className="mr-2 text-muted">{st.code}</span>}{st.title}</h4> : <><Input className="h-8 w-16 border-transparent bg-transparent text-center shadow-none hover:border-border" placeholder="No." value={st.code ?? ''} onChange={(e) => mapStage(si, (s) => ({ ...s, code: e.target.value || null }))} /><Input className="h-8 flex-1 border-transparent bg-transparent font-semibold uppercase tracking-wide shadow-none hover:border-border" value={st.title} onChange={(e) => mapStage(si, (s) => ({ ...s, title: e.target.value }))} /></>}
-              {!readOnly && <Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => set(value.stages.filter((_, a) => a !== si))}><Trash2 /></Button>}
+              {!editStructure ? <h4 className="flex-1 text-sm font-semibold uppercase tracking-wide">{st.code && <span className="mr-2 text-muted">{st.code}</span>}{st.title}</h4> : <><Input className="h-8 w-16 border-transparent bg-transparent text-center shadow-none hover:border-border" placeholder="No." value={st.code ?? ''} onChange={(e) => mapStage(si, (s) => ({ ...s, code: e.target.value || null }))} /><Input className="h-8 flex-1 border-transparent bg-transparent font-semibold uppercase tracking-wide shadow-none hover:border-border" value={st.title} onChange={(e) => mapStage(si, (s) => ({ ...s, title: e.target.value }))} /></>}
+              {editStructure && <Button variant="ghost" size="icon-sm" className="text-bad" onClick={() => set(value.stages.filter((_, a) => a !== si))}><Trash2 /></Button>}
             </div>
             {!closed && (
               <div className="divide-y">
                 {st.subSections.map((ss: any, ssi: number) => (
                   <div key={ss.id}>
-                    {(ss.title !== null || !readOnly) && (
+                    {(ss.title !== null || editStructure) && (
                       <div className="flex items-center gap-2 bg-surface-2/30 px-4 py-1.5">
-                        {readOnly ? <span className="text-xs font-semibold text-muted">{ss.code && <span className="mr-2">{ss.code}</span>}{ss.title}</span> : <><Input className="h-7 w-14 border-transparent bg-transparent text-center text-xs shadow-none hover:border-border" placeholder="No." value={ss.code ?? ''} onChange={(e) => mapSection(si, ssi, (x) => ({ ...x, code: e.target.value || null }))} /><Input className="h-7 border-transparent bg-transparent text-xs font-semibold text-muted shadow-none hover:border-border" placeholder="Section title (optional)" value={ss.title ?? ''} onChange={(e) => mapSection(si, ssi, (x) => ({ ...x, title: e.target.value || null }))} /></>}
+                        {!editStructure ? <span className="text-xs font-semibold text-muted">{ss.code && <span className="mr-2">{ss.code}</span>}{ss.title}</span> : <><Input className="h-7 w-14 border-transparent bg-transparent text-center text-xs shadow-none hover:border-border" placeholder="No." value={ss.code ?? ''} onChange={(e) => mapSection(si, ssi, (x) => ({ ...x, code: e.target.value || null }))} /><Input className="h-7 border-transparent bg-transparent text-xs font-semibold text-muted shadow-none hover:border-border" placeholder="Section title (optional)" value={ss.title ?? ''} onChange={(e) => mapSection(si, ssi, (x) => ({ ...x, title: e.target.value || null }))} /></>}
                       </div>
                     )}
                     {ss.items.map((it: any, ii: number) => {
@@ -70,7 +70,7 @@ export default function TrackerEditor({ value, onChange, readOnly, templateMode 
                         <div key={it.id} className="grid gap-3 px-4 py-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(0,1.1fr)]">
                           {/* the row's name, its selection toggles, and whether the client has to approve it */}
                           <div className="min-w-0 space-y-2">
-                            {readOnly ? <p className="text-sm font-medium">{it.name}</p> : (
+                            {!editStructure ? <p className="text-sm font-medium">{it.name}</p> : (
                               <div className="flex gap-2">
                                 <Input className="h-8" value={it.name} placeholder="Item" onChange={(e) => upd(si, ssi, ii, { name: e.target.value })} />
                                 <Button variant="ghost" size="icon-sm" className="shrink-0 text-bad" aria-label="Remove item" onClick={() => mapSection(si, ssi, (x) => ({ ...x, items: x.items.filter((_: any, c: number) => c !== ii) }))}><Trash2 /></Button>
@@ -90,8 +90,8 @@ export default function TrackerEditor({ value, onChange, readOnly, templateMode 
                                 {editStructure && <button className="text-xs text-brand hover:underline" onClick={() => { const label = prompt('Selection toggle (e.g. "Tile/Marble")'); if (label?.trim()) upd(si, ssi, ii, { dependencies: [...(it.dependencies ?? []), { label: label.trim(), enabled: false, done: false }] }); }}>+ toggle</button>}
                               </div>
                             )}
-                            {!readOnly && <label className="flex items-center gap-1.5 text-xs text-muted"><Checkbox checked={!!it.clientNeeded} onCheckedChange={(v) => upd(si, ssi, ii, { clientNeeded: !!v })} />Client approval needed</label>}
-                            {readOnly && it.clientNeeded && <p className="text-xs text-muted">Client approval needed</p>}
+                            {editStructure && <label className="flex items-center gap-1.5 text-xs text-muted"><Checkbox checked={!!it.clientNeeded} onCheckedChange={(v) => upd(si, ssi, ii, { clientNeeded: !!v })} />Client approval needed</label>}
+                            {!editStructure && it.clientNeeded && <p className="text-xs text-muted">Client approval needed</p>}
                           </div>
                           {/* the row's own stages; a counted row shows done / total per stage */}
                           <div className="space-y-2">
@@ -134,16 +134,16 @@ export default function TrackerEditor({ value, onChange, readOnly, templateMode 
                         </div>
                       );
                     })}
-                    {!readOnly && <div className="px-4 py-2"><Button variant="ghost" size="sm" onClick={() => mapSection(si, ssi, (x) => ({ ...x, items: [...x.items, { id: uid(), name: '', phases: [], status: [], remarks: '', dependencies: [], clientNeeded: false, sharedDate: null, approvalDate: null }] }))}><Plus />Add item</Button></div>}
+                    {editStructure && <div className="px-4 py-2"><Button variant="ghost" size="sm" onClick={() => mapSection(si, ssi, (x) => ({ ...x, items: [...x.items, { id: uid(), name: '', phases: [], status: [], remarks: '', dependencies: [], clientNeeded: false, sharedDate: null, approvalDate: null }] }))}><Plus />Add item</Button></div>}
                   </div>
                 ))}
-                {!readOnly && <div className="px-4 py-2"><Button variant="ghost" size="sm" onClick={() => mapStage(si, (s) => ({ ...s, subSections: [...s.subSections, { id: uid(), title: '', code: null, items: [] }] }))}><Plus />Add section</Button></div>}
+                {editStructure && <div className="px-4 py-2"><Button variant="ghost" size="sm" onClick={() => mapStage(si, (s) => ({ ...s, subSections: [...s.subSections, { id: uid(), title: '', code: null, items: [] }] }))}><Plus />Add section</Button></div>}
               </div>
             )}
           </section>
         );
       })}
-      {!readOnly && <Button variant="outline" onClick={() => set([...value.stages, { id: uid(), title: 'NEW STAGE', code: null, subSections: [{ id: uid(), title: null, code: null, items: [] }] }])}><Plus />Add stage</Button>}
+      {editStructure && <Button variant="outline" onClick={() => set([...value.stages, { id: uid(), title: 'NEW STAGE', code: null, subSections: [{ id: uid(), title: null, code: null, items: [] }] }])}><Plus />Add stage</Button>}
     </div>
   );
 }

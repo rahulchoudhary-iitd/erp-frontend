@@ -16,6 +16,7 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { fmtDate } from '@/lib/format';
 import { useDebounced, useMediaQuery } from '@/lib/hooks';
+import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
 import { useToast } from '@/lib/toast';
 import { desktopAlertsOn, setDesktopAlerts } from './unread';
 
@@ -52,10 +53,19 @@ function RichText({ text, names }: { text: string; names: string[] }) {
   );
 }
 
+function OnlineDot({ on, size = 40 }: { on?: boolean; size?: number }) {
+  if (!on) return null;
+  const d = Math.max(9, Math.round(size * 0.28));
+  return <span title="Online" className="absolute bottom-0 right-0 rounded-full border-2 border-surface bg-ok" style={{ width: d, height: d }} />;
+}
+
 function ConvAvatar({ c, size = 40 }: { c: any; size?: number }) {
   if (c.kind === 'group') return <span className="inline-flex shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-strong" style={{ width: size, height: size }}><Users style={{ width: size * 0.45, height: size * 0.45 }} /></span>;
-  return <Avatar name={c.name} size={size} />;
+  return <span className="relative inline-flex shrink-0"><Avatar name={c.name} size={size} /><OnlineDot on={c.other?.online} size={size} /></span>;
 }
+
+/** Messages arrive over the socket as the sender saw them; "mine" is worked out here for this person. */
+const forMe = (m: any, uid?: string) => ({ ...m, mine: !!m.senderId && m.senderId === uid, reactions: (m.reactions ?? []).map((r: any) => ({ ...r, mine: (r.userIds ?? []).includes(uid) })) });
 
 const usePeople = (enabled = true) => useQuery({ queryKey: ['chat-people'], queryFn: () => api.get<any[]>('/chat/people'), staleTime: 60_000, enabled });
 
@@ -75,7 +85,7 @@ function NewChat({ onClose }: { onClose: () => void }) {
         <div className="-mx-2 max-h-80 overflow-y-auto">
           {isLoading ? <Skeleton className="h-40" /> : !people.length ? <p className="py-8 text-center text-sm text-muted">Nobody matches.</p> : people.map((p) => (
             <button key={p.id} disabled={open.isPending} onClick={() => open.mutate(p.id)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-2">
-              <Avatar name={p.name} size={34} /><span className="min-w-0"><span className="block truncate text-sm font-medium">{p.name}</span><span className="block truncate text-xs text-muted">{p.designation || p.email}</span></span>
+              <span className="relative inline-flex"><Avatar name={p.name} size={34} /><OnlineDot on={p.online} size={34} /></span><span className="min-w-0"><span className="block truncate text-sm font-medium">{p.name}</span><span className="block truncate text-xs text-muted">{p.designation || p.email}</span></span>
               {open.isPending && open.variables === p.id && <Loader2 className="ml-auto h-4 w-4 animate-spin text-muted" />}
             </button>
           ))}
@@ -113,7 +123,10 @@ function Inbox({ activeId }: { activeId?: string }) {
   const dq = useDebounced(q, 350);
   const [creating, setCreating] = useState<'chat' | 'group' | null>(null);
   const [alerts, setAlerts] = useState(desktopAlertsOn());
-  const { data, isLoading } = useQuery({ queryKey: ['chat-inbox'], queryFn: () => api.get<any[]>('/chat/conversations'), refetchInterval: () => (visible() ? 5_000 : 30_000) });
+  const { connected } = useRealtime();
+  const qc = useQueryClient();
+  const { data, isLoading } = useQuery({ queryKey: ['chat-inbox'], queryFn: () => api.get<any[]>('/chat/conversations'), refetchInterval: () => (connected ? 60_000 : visible() ? 5_000 : 30_000) });
+  useRealtimeEvent((e) => { if (e.type.startsWith('chat.') && e.type !== 'chat.typing') qc.invalidateQueries({ queryKey: ['chat-inbox'] }); });
   const found = useQuery({ queryKey: ['chat-search', dq], queryFn: () => api.get<any[]>('/chat/search', { q: dq }), enabled: dq.trim().length >= 2 });
   const list = (data ?? []).filter((c) => c.name.toLowerCase().includes(q.toLowerCase()));
   const toggleAlerts = async () => {
@@ -208,7 +221,7 @@ function Details({ conv, onClose }: { conv: any; onClose: () => void }) {
             )}
             <ul className="divide-y rounded-xl border">{conv.members.map((m: any) => (
               <li key={m.id} className="flex items-center gap-3 px-3 py-2">
-                <Avatar name={m.name} size={32} />
+                <span className="relative inline-flex"><Avatar name={m.name} size={32} /><OnlineDot on={m.online} size={32} /></span>
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{m.name}{m.id === me?.user.id && ' (you)'}{!m.active && <span className="ml-1 text-xs text-muted">(inactive)</span>}</span><span className="block truncate text-xs text-muted">{m.designation ?? ''}</span></span>
                 {m.role === 'admin' && <Badge tone="brand">Admin</Badge>}
                 {conv.admin && m.id !== me?.user.id && (
@@ -230,8 +243,8 @@ function Details({ conv, onClose }: { conv: any; onClose: () => void }) {
 
 // ----------------------------------------------------------------------------- composer
 
-function Composer({ conv, replyTo, editing, onCancel, onSend, onEditSave, onEditLast }: {
-  conv: any; replyTo: any | null; editing: any | null; onCancel: () => void;
+function Composer({ conv, replyTo, editing, onCancel, onSend, onEditSave, onEditLast, onTyping }: {
+  conv: any; replyTo: any | null; editing: any | null; onCancel: () => void; onTyping: () => void;
   onSend: (body: { text: string; attachments: any[]; mentions: string[] }) => void; onEditSave: (text: string) => void; onEditLast: () => void;
 }) {
   const toast = useToast();
@@ -255,6 +268,7 @@ function Composer({ conv, replyTo, editing, onCancel, onSend, onEditSave, onEdit
   const matches = mention ? others.filter((m: any) => m.name.toLowerCase().includes(mention.q.toLowerCase())).slice(0, 6) : [];
   const onType = (v: string, caret: number) => {
     setText(v);
+    if (v.trim() && !editing) onTyping();
     if (conv.kind !== 'group') return;
     const m = /(^|\s)@([^\s@]{0,30})$/.exec(v.slice(0, caret));
     setMention(m ? { q: m[2], start: caret - m[2].length - 1 } : null);
@@ -402,7 +416,12 @@ function Thread({ id, onBack }: { id: string; onBack?: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const uid = me?.user.id;
-  const { data: conv, error } = useQuery({ queryKey: ['chat-conv', id], queryFn: () => api.get<any>(`/chat/conversations/${id}`), refetchInterval: 30_000 });
+  const { connected, epoch, send: wsSend } = useRealtime();
+  const live = useRef(connected);
+  live.current = connected;
+  const { data: conv, error } = useQuery({ queryKey: ['chat-conv', id], queryFn: () => api.get<any>(`/chat/conversations/${id}`), refetchInterval: connected ? 120_000 : 30_000 });
+  const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
+  const lastTyping = useRef(0);
   const [msgs, setMsgs] = useState<any[]>([]);
   const [reads, setReads] = useState<any[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -436,11 +455,16 @@ function Thread({ id, onBack }: { id: string; onBack?: () => void }) {
     return () => { live = false; };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // poll: every 3 s while visible, every 20 s in the background
+  // poll: every 3 s while visible, every 20 s in the background - or once a minute as a safety net while the socket is open
+  const tickRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     let timer: number;
     let stopped = false;
+    let busy = false;
     const tick = async () => {
+      if (busy) return; // a reconnect asked while a poll is in flight: that poll covers it
+      busy = true;
+      window.clearTimeout(timer);
       if (since.current) {
         try {
           const r = await api.get<any>(`/chat/conversations/${id}/messages`, { since: since.current });
@@ -457,13 +481,48 @@ function Thread({ id, onBack }: { id: string; onBack?: () => void }) {
           }
         } catch { /* try again next tick */ }
       }
-      if (!stopped) timer = window.setTimeout(tick, visible() ? 3_000 : 20_000);
+      busy = false;
+      if (!stopped) timer = window.setTimeout(tick, live.current ? 60_000 : visible() ? 3_000 : 20_000);
     };
+    tickRef.current = tick;
     timer = window.setTimeout(tick, 3_000);
     const onVis = () => { if (visible()) { window.clearTimeout(timer); tick(); markRead(); } };
     document.addEventListener('visibilitychange', onVis);
     return () => { stopped = true; window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
   }, [id, markRead]);
+
+  // the socket (re)opened: catch up on anything that happened while it was down
+  useEffect(() => { if (epoch > 0) tickRef.current(); }, [epoch]);
+
+  useRealtimeEvent((e) => {
+    if (e.conversationId !== id) return;
+    if (e.type === 'chat.message') {
+      const m = forMe(e.message, uid);
+      setMsgs((cur) => {
+        const isNew = !cur.some((x) => x.id === m.id);
+        if (isNew && !m.mine && !stick.current) setFresh((n) => n + 1);
+        // my own message from another tab or before the send call returned: drop the matching "sending" copy
+        const rest = m.mine && isNew ? cur.filter((x) => !(x.pending && x.text === m.text)) : cur;
+        return merge(rest, [m]);
+      });
+      if (m.senderId) setTyping((t) => { if (!t[m.senderId]) return t; const n = { ...t }; delete n[m.senderId]; return n; });
+      if (!m.mine) markRead();
+    } else if (e.type === 'chat.read') {
+      setReads((cur) => [...cur.filter((r) => r.userId !== e.userId), { userId: e.userId, lastReadAt: e.lastReadAt }]);
+      if (e.userId === uid) qc.invalidateQueries({ queryKey: ['chat-unread'] });
+    } else if (e.type === 'chat.typing' && e.userId !== uid) {
+      setTyping((t) => ({ ...t, [e.userId]: { name: e.name ?? 'Someone', until: Date.now() + 6_000 } }));
+    } else if (e.type === 'chat.conversation') {
+      qc.invalidateQueries({ queryKey: ['chat-conv', id] });
+    }
+  });
+  // "typing..." fades out 6 s after the last signal
+  useEffect(() => {
+    if (!Object.keys(typing).length) return;
+    const t = window.setInterval(() => setTyping((cur) => { const now = Date.now(); const n = Object.fromEntries(Object.entries(cur).filter(([, v]) => v.until > now)); return Object.keys(n).length === Object.keys(cur).length ? cur : n; }), 1_000);
+    return () => window.clearInterval(t);
+  }, [typing]);
+  const sendTyping = () => { if (!connected || Date.now() - lastTyping.current < 3_000) return; lastTyping.current = Date.now(); wsSend({ action: 'typing', conversationId: id }); };
 
   useLayoutEffect(() => { if (stick.current) toBottom(); }, [msgs]);
   const onScroll = () => {
@@ -527,14 +586,16 @@ function Thread({ id, onBack }: { id: string; onBack?: () => void }) {
   if (error) return <div className="flex h-full items-center justify-center p-6"><EmptyState icon={MessagesSquare} title="This conversation is not available" description="You may have left it or been removed." action={<Button asChild variant="outline"><Link to="/chat">Back to chats</Link></Button>} /></div>;
   if (!conv) return <div className="space-y-3 p-6"><Skeleton className="h-10 w-64" /><Skeleton className="h-64" /></div>;
   const names = conv.members.map((m: any) => m.name);
-  const subtitle = conv.kind === 'group' ? `${conv.memberCount} members${conv.description ? ` · ${conv.description}` : ''}` : conv.other?.designation ?? (conv.other?.active === false ? 'No longer active' : '');
+  const typers = Object.values(typing).map((t) => t.name.split(' ')[0]);
+  const typingText = !typers.length ? null : typers.length === 1 ? `${typers[0]} is typing…` : typers.length === 2 ? `${typers[0]} and ${typers[1]} are typing…` : 'Several people are typing…';
+  const subtitle = conv.kind === 'group' ? `${conv.memberCount} members${conv.description ? ` · ${conv.description}` : ''}` : conv.other?.online ? `Online${conv.other.designation ? ` · ${conv.other.designation}` : ''}` : conv.other?.designation ?? (conv.other?.active === false ? 'No longer active' : '');
   return (
     <div className="flex h-full min-w-0 flex-col">
       <div className="flex h-16 shrink-0 items-center gap-3 border-b bg-surface px-3 sm:px-4">
         {onBack && <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back"><ArrowLeft /></Button>}
         <button className="flex min-w-0 items-center gap-3 text-left" onClick={() => setDetails(true)}>
           <ConvAvatar c={conv} size={38} />
-          <span className="min-w-0"><span className="flex items-center gap-1.5 truncate font-semibold">{conv.name}{conv.muted && <BellOff className="h-3.5 w-3.5 text-subtle" />}</span>{subtitle && <span className="block truncate text-xs text-muted">{subtitle}</span>}</span>
+          <span className="min-w-0"><span className="flex items-center gap-1.5 truncate font-semibold">{conv.name}{conv.muted && <BellOff className="h-3.5 w-3.5 text-subtle" />}</span>{typingText ? <span className="block truncate text-xs font-medium text-brand">{typingText}</span> : subtitle && <span className="block truncate text-xs text-muted">{subtitle}</span>}</span>
         </button>
         <Tooltip content="Details"><Button variant="ghost" size="icon-sm" className="ml-auto" onClick={() => setDetails(true)} aria-label="Details"><Info /></Button></Tooltip>
       </div>
@@ -566,7 +627,8 @@ function Thread({ id, onBack }: { id: string; onBack?: () => void }) {
           </button>
         )}
       </div>
-      <Composer conv={conv} replyTo={replyTo} editing={editing} onCancel={() => { setReplyTo(null); setEditing(null); }} onSend={(b) => send(b)} onEditSave={saveEdit}
+      {typingText && <div className="flex items-center gap-2 bg-bg px-6 pb-1 text-xs text-muted"><span className="flex gap-0.5">{[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-subtle" style={{ animationDelay: `${i * 150}ms` }} />)}</span>{typingText}</div>}
+      <Composer conv={conv} replyTo={replyTo} editing={editing} onCancel={() => { setReplyTo(null); setEditing(null); }} onSend={(b) => send(b)} onEditSave={saveEdit} onTyping={sendTyping}
         onEditLast={() => { const last = [...msgs].reverse().find((m) => m.mine && !m.deleted && !m.pending && m.text); if (last) setEditing(last); }} />
       {details && <Details conv={conv} onClose={() => setDetails(false)} />}
       <Confirm open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)} destructive title="Delete this message?" description="Everyone in the conversation will see that a message was deleted." confirmLabel="Delete" onConfirm={remove} />

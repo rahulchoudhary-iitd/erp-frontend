@@ -34,6 +34,17 @@ async function refresh(): Promise<boolean> {
   return refreshing;
 }
 
+/** The current access token, refreshed first if it expires within a minute (for the WebSocket, which cannot retry a 401). */
+export async function freshAccessToken(): Promise<string | null> {
+  const t = tokens.get();
+  if (!t?.accessToken) return null;
+  try {
+    const exp = JSON.parse(atob(t.accessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp as number;
+    if (exp * 1000 - Date.now() > 60_000) return t.accessToken;
+  } catch { /* not a JWT we can read: let the server decide */ return t.accessToken; }
+  return (await refresh()) ? tokens.get()?.accessToken ?? null : null;
+}
+
 type Query = Record<string, string | number | boolean | undefined | null>;
 const qs = (q?: Query) => {
   if (!q) return '';

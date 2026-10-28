@@ -12,6 +12,8 @@ export interface Bootstrap {
   permissions: string[];
   modules: Array<{ key: string; name: string }>;
   nav: NavItem[];
+  /** WebSocket address for live chat and notifications; null = the app polls */
+  realtime?: { url: string } | null;
 }
 
 interface AuthCtx {

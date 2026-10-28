@@ -15,7 +15,9 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { DropdownContent, DropdownItem, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui/menus';
 import { Avatar, EmptyState, Kbd, Separator, Skeleton } from '@/components/ui/misc';
-import { useChatUnread } from '@/features/chat/unread';
+import { desktopAlertsOn, useChatUnread } from '@/features/chat/unread';
+import { useRealtime, useRealtimeEvent } from '@/lib/realtime';
+import { useToast } from '@/lib/toast';
 
 function Brand({ collapsed }: { collapsed?: boolean }) {
   const { me } = useAuth();
@@ -68,9 +70,21 @@ function Sidebar({ nav, collapsed, onNavigate, badges = {} }: { nav: NavItem[]; 
 function Notifications() {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
-  // No websockets by design: a 30 s poll of a tiny endpoint keeps the badge fresh.
-  const count = useQuery({ queryKey: ['notif-count'], queryFn: () => api.get<{ unread: number }>('/notifications/unread-count'), refetchInterval: 30_000, refetchIntervalInBackground: false });
+  const toast = useToast();
+  const { connected } = useRealtime();
+  // pushed over the WebSocket when it is open; the poll is the safety net (and the only source without a socket)
+  const count = useQuery({ queryKey: ['notif-count'], queryFn: () => api.get<{ unread: number }>('/notifications/unread-count'), refetchInterval: connected ? 120_000 : 30_000, refetchIntervalInBackground: false });
   const list = useQuery({ queryKey: ['notifications', 'popover'], queryFn: () => api.get('/notifications', { limit: 12 }), enabled: open });
+  useRealtimeEvent((e) => {
+    if (e.type !== 'notification') return;
+    count.refetch();
+    if (open) list.refetch();
+    const n = e.notification ?? {};
+    if (document.hidden) {
+      // a mention also arrives as a chat message, which raises its own alert
+      if (desktopAlertsOn() && n.type !== 'chat.mention') { const note = new Notification(n.title ?? 'Notification', { body: n.body ?? undefined, tag: `notif-${n.link ?? n.title}` }); note.onclick = () => { window.focus(); if (n.link) nav(n.link); note.close(); }; }
+    } else if (n.type !== 'chat.mention' || !window.location.pathname.startsWith(n.link ?? '~')) toast.info(n.title ?? 'Notification', n.body ?? undefined);
+  });
   const n = count.data?.unread ?? 0;
   const read = async (id: string, link?: string) => { await api.post(`/notifications/${id}/read`); count.refetch(); list.refetch(); if (link) { setOpen(false); nav(link); } };
   return (

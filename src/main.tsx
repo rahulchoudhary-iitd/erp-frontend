@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom/client';
 import { RouterProvider } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/menus';
 import { AuthProvider } from '@/lib/auth';
+import { RealtimeProvider } from '@/lib/realtime';
 import { ThemeProvider } from '@/lib/theme';
 import { Toaster } from '@/lib/toast';
 import { router } from './routes';
@@ -20,10 +21,12 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <ThemeProvider>
       <QueryClientProvider client={qc}>
         <AuthProvider>
-          <TooltipProvider>
-            <RouterProvider router={router} />
-            <Toaster />
-          </TooltipProvider>
+          <RealtimeProvider>
+            <TooltipProvider>
+              <RouterProvider router={router} />
+              <Toaster />
+            </TooltipProvider>
+          </RealtimeProvider>
         </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>

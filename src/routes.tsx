@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react';
+import { lazy } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { Gate, RequireAuth } from '@/components/Guard';
 import { AppShell } from '@/components/layout/AppShell';
@@ -7,10 +7,6 @@ import { Home } from '@/features/dashboard/Home';
 import { AuditPage, DepartmentsPage, NotificationsPage, SettingsPage } from '@/features/people/OrgPages';
 import { EnterpriseDetailPage, EnterprisesPage, ModuleCatalogPage } from '@/features/platform/pages';
 import { EXEC_VIEW } from '@/features/execution/perms';
-
-// The public landing page is optional: it only exists in builds made with VITE_ENABLE_LANDING=true (customer deployments leave it off).
-export const LANDING_ENABLED = import.meta.env.VITE_ENABLE_LANDING === 'true';
-const Landing = LANDING_ENABLED ? lazy(() => import('@/features/landing/Landing')) : null;
 
 const PeoplePage = lazy(() => import('@/features/people/PeoplePage'));
 const RolesPage = lazy(() => import('@/features/people/RolesPage'));
@@ -65,7 +61,6 @@ const el = (C: React.ComponentType, gate: Parameters<typeof Gate>[0] extends inf
 export { L, el };
 
 export const router = createBrowserRouter([
-  ...(Landing ? [{ path: '/welcome', element: <Suspense fallback={null}><Landing /></Suspense> }] : []),
   { path: '/login', element: <LoginPage /> },
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/set-password', element: <SetPasswordPage /> },

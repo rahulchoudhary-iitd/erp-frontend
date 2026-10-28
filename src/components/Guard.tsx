@@ -14,8 +14,7 @@ export function RequireAuth() {
   const { me, loading } = useAuth();
   const loc = useLocation();
   if (loading) return <div className="flex h-dvh items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-brand" /></div>;
-  // with the optional landing page enabled, a signed-out visitor to the root sees it; every other page still goes to sign-in
-  if (!me) return <Navigate to={import.meta.env.VITE_ENABLE_LANDING === 'true' && loc.pathname === '/' ? '/welcome' : '/login'} replace state={{ from: loc.pathname + loc.search }} />;
+  if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   return <Outlet />;
 }
 

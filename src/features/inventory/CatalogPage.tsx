@@ -14,7 +14,7 @@ import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { downloadCsv, readTable, toObjects } from '@/lib/csv';
-import { num } from '@/lib/format';
+import { money, num } from '@/lib/format';
 import { useToast } from '@/lib/toast';
 import { ItemPicker } from './shared';
 
@@ -129,9 +129,9 @@ function BomsTab() {
 }
 
 // ----------------------------------------------------------------------------- import
-const ALIASES = { group: ['group', 'item group'], category: ['category'], name: ['name', 'item', 'item name'], unit: ['unit', 'uom'], sku: ['sku', 'code'], reorderLevel: ['reorder level', 'reorder', 'min stock'], openingQty: ['qty', 'quantity', 'opening qty', 'opening quantity'], unitCost: ['unit cost', 'cost', 'rate', 'price'], location: ['location', 'store'] };
+const ALIASES = { group: ['group', 'item group'], category: ['category'], name: ['name', 'item', 'item name'], unit: ['unit', 'uom'], sku: ['sku', 'code'], reorderLevel: ['reorder level', 'reorder', 'min stock'], openingQty: ['qty', 'quantity', 'opening qty', 'opening quantity'], unitCost: ['unit cost', 'cost', 'rate', 'price'], location: ['store', 'location', 'store name'] };
 const DEMO = [
-  ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', 'Qty', 'Unit cost', 'Location'],
+  ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', 'Qty', 'Unit cost', 'Store'],
   ['Wood', 'Plywood', 'Plywood 18mm BWP', 'sheet', 'PLY-18', '20', '120', '2150', 'Main store'],
   ['Wood', 'Plywood', 'Plywood 12mm BWP', 'sheet', 'PLY-12', '20', '80', '1650', 'Main store'],
   ['Wood', 'Laminates', 'Laminate 1mm Walnut', 'sheet', 'LAM-WAL', '30', '200', '980', 'Main store'],
@@ -141,46 +141,78 @@ const DEMO = [
 ];
 const downloadDemo = () => downloadCsv('furniture-catalog-demo.csv', DEMO);
 
+/**
+ * Catalog import in two steps: the sheet is checked on the server and shown as a preview (nothing saved), and only a
+ * sheet whose every row is clean can be imported - all rows or none.
+ */
 function ImportTab() {
   const toast = useToast();
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<any[]>([]);
-  const [errors, setErrors] = useState<Array<{ row: number; error: string }>>([]);
-  const m = useMutation({
-    mutationFn: () => api.post('/inventory/import', { rows }),
-    onSuccess: (r: any) => {
-      const done = `${r.created ?? 0} new item${r.created === 1 ? '' : 's'}${r.openings ? `, ${r.openings} with opening stock` : ''}`;
-      if (r.rejected) toast.warn(`Imported ${done}; ${r.rejected} row${r.rejected === 1 ? '' : 's'} not imported`, 'Items already in the catalog or repeated in the sheet are skipped - the rows are listed below.');
-      else toast.success(`Imported: ${done}`);
-      setErrors(r.errors ?? []);
-      setRows([]);
-      qc.invalidateQueries();
-    },
+  const [file, setFile] = useState('');
+  const [plan, setPlan] = useState<any | null>(null);
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const check = useMutation({
+    mutationFn: (r: any[]) => api.post('/inventory/import', { rows: r, preview: true }),
+    onSuccess: (p: any) => { setPlan(p); setOnlyProblems(!p.ok); },
     onError: (e) => toast.error(e),
   });
-  // "1,200" / "₹ 85" -> number; blank or unreadable -> left out
-  const toNum = (v?: string) => { const n = parseFloat((v ?? '').replace(/[^0-9.-]/g, '')); return isNaN(n) ? undefined : n; };
-  const pick = async (file?: File) => {
-    if (!file) return;
-    setErrors([]);
+  const save = useMutation({
+    mutationFn: () => api.post('/inventory/import', { rows }),
+    onSuccess: (r: any) => {
+      toast.success(`Imported ${r.created} item${r.created === 1 ? '' : 's'}`, `${r.openings} with opening stock worth ${money(r.stockValue)}${r.groups || r.categories ? ` · ${r.groups} new group${r.groups === 1 ? '' : 's'}, ${r.categories} new categor${r.categories === 1 ? 'y' : 'ies'}` : ''}`);
+      setRows([]); setPlan(null); setFile('');
+      qc.invalidateQueries();
+    },
+    // the sheet changed under us (e.g. someone added an item meanwhile): show the fresh check
+    onError: (e: any) => { if (e?.data?.preview) { setPlan(e.data.preview); setOnlyProblems(true); } toast.error(e); },
+  });
+  // "1,200" / "₹ 85" -> 1200 / 85; anything else is sent as written so the check can point at it
+  const toNum = (v?: string) => { const t = (v ?? '').replace(/[₹$,\s]/g, ''); if (!t) return undefined; const n = Number(t); return Number.isFinite(n) ? n : v; };
+  const pick = async (f?: File) => {
+    if (!f) return;
+    setPlan(null);
     try {
-      const objs = toObjects(await readTable(file), ALIASES).filter((r) => r.name);
-      if (!objs.length) return toast.warn('No items found in that file', 'The first row must be the header, with at least Group, Category, Name and Unit columns.');
-      setRows(objs.map((r) => ({ ...r, reorderLevel: toNum(r.reorderLevel), openingQty: toNum(r.openingQty), unitCost: toNum(r.unitCost) })));
+      const objs = toObjects(await readTable(f), ALIASES).filter((r) => Object.values(r).some((v) => String(v ?? '').trim()));
+      if (!objs.length) return toast.warn('No rows found in that file', 'The first row must be the header, with at least Group, Category, Name and Unit columns.');
+      const parsed = objs.map((r) => ({ ...r, reorderLevel: toNum(r.reorderLevel), openingQty: toNum(r.openingQty), unitCost: toNum(r.unitCost) }));
+      setRows(parsed);
+      setFile(f.name);
+      check.mutate(parsed);
     } catch (e) { toast.error(e); }
   };
+  const shown = (plan?.rows ?? []).filter((r: any) => !onlyProblems || r.errors.length);
+  const sm = plan?.summary;
   return (
     <Card className="p-6">
       <p className="font-semibold">Import items from a spreadsheet</p>
-      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Location (optional). Groups and categories are created as needed; a Location must be an existing store (blank = the default store). Each item is registered once: rows for items already in the catalog (same name, ignoring capitals and spaces) or repeated in the sheet are not imported, and their quantity is not added - change existing stock with a stock adjustment.</p>
+      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Store (optional; blank = the main store). You see a preview first; the sheet is imported only when every row is correct - all rows or none. Each item is registered once: items already in the catalog cannot be imported again (change their stock with a stock adjustment), and the store must match an existing one.</p>
       {/* reset the input so choosing the same (corrected) file again still fires onChange */}
       <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
-      <div className="mt-4 flex items-center gap-3"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>{!!rows.length && <><span className="text-sm text-muted">{rows.length} rows ready</span><Button loading={m.isPending} onClick={() => m.mutate()}>Import</Button></>}</div>
-      {!!errors.length && (
-        <div className="mt-4 rounded-lg border border-bad/30 bg-bad/5 p-3 text-sm">
-          <p className="mb-1 font-medium">Rows not imported</p>
-          <ul className="max-h-60 space-y-0.5 overflow-auto">{errors.map((x) => <li key={x.row}><span className="text-muted">Row {x.row + 1}:</span> {x.error}</li>)}</ul>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button variant="outline" loading={check.isPending} onClick={() => ref.current?.click()}><Upload />{plan ? 'Choose another file' : 'Choose file'}</Button>
+        <Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>
+        {plan && <Button className="ml-auto" disabled={!plan.ok} loading={save.isPending} onClick={() => save.mutate()}>Import all {sm.rows} row{sm.rows === 1 ? '' : 's'}</Button>}
+      </div>
+      {plan && (
+        <div className="mt-5 space-y-3">
+          <div className={plan.ok ? 'rounded-lg border border-ok/30 bg-ok-soft p-3 text-sm' : 'rounded-lg border border-bad/30 bg-bad-soft p-3 text-sm'}>
+            <p className="font-medium">{plan.ok ? `Ready: ${file} - every row is correct.` : `${sm.invalid} of ${sm.rows} row${sm.rows === 1 ? '' : 's'} need fixing - nothing will be imported until the sheet is correct.`}</p>
+            <p className="mt-0.5 text-muted">{sm.rows} item{sm.rows === 1 ? '' : 's'} · {sm.withStock} with opening stock worth {money(sm.stockValue)} · {sm.newGroups} new group{sm.newGroups === 1 ? '' : 's'} · {sm.newCategories} new categor{sm.newCategories === 1 ? 'y' : 'ies'}</p>
+          </div>
+          {!plan.ok && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />Only rows with problems</label>}
+          <DataTable data={shown} dense rowClassName={(r: any) => (r.errors.length ? 'bg-bad-soft/40' : '')} empty={{ title: 'No rows to show' }}
+            columns={[
+              { header: 'Row', accessorKey: 'row', cell: ({ getValue }: any) => <span className="tabular text-muted">{getValue()}</span> },
+              { header: 'Item', accessorKey: 'name', cell: ({ row: { original: r } }: any) => <div className="min-w-[14rem]"><p className="font-medium">{r.name || <span className="text-bad">(no name)</span>}</p><p className="text-xs text-muted">{r.group}{r.newGroup && <Badge tone="info" className="ml-1">new</Badge>} › {r.category}{r.newCategory && <Badge tone="info" className="ml-1">new</Badge>}{r.sku ? ` · ${r.sku}` : ''}</p></div> },
+              { header: 'Unit', accessorKey: 'unit' },
+              { header: 'Qty', accessorKey: 'openingQty', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular">{getValue() ? num(getValue()) : '—'}</span> },
+              { header: 'Unit cost', accessorKey: 'unitCost', meta: { className: 'text-right' }, cell: ({ row: { original: r } }: any) => <span className="tabular">{r.openingQty ? money(r.unitCost) : '—'}</span> },
+              { header: 'Value', accessorKey: 'value', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular">{getValue() ? money(getValue()) : '—'}</span> },
+              { header: 'Store', accessorKey: 'store', cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
+              { header: 'Check', id: 'check', enableSorting: false, cell: ({ row: { original: r } }: any) => r.errors.length ? <ul className="min-w-[16rem] list-disc pl-4 text-xs text-bad">{r.errors.map((x: string) => <li key={x}>{x}</li>)}</ul> : <Badge tone="ok">OK</Badge> },
+            ] as any} />
         </div>
       )}
     </Card>

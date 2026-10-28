@@ -206,7 +206,7 @@ function ChangeEditor({ projectId, boq, onClose }: { projectId: string; boq: any
   );
 }
 
-const opText = (o: any) => {
+export const opText = (o: any) => {
   if (o.op === 'add') return `Add ${o.description}: ${num(o.qty)} ${o.unit}${o.rate !== undefined ? ` @ ${money(o.rate)}` : ''}`;
   if (o.op === 'remove') return `Remove ${o.before?.description ?? 'line'}`;
   const b = o.before ?? {};

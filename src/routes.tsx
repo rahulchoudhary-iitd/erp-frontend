@@ -53,6 +53,7 @@ const ExecWorkOrders = lazy(() => import('@/features/execution/WorkOrders'));
 const ExecWorkOrderDetail = lazy(() => import('@/features/execution/WorkOrders').then((m) => ({ default: m.WorkOrderDetail })));
 const ExecUndelivered = lazy(() => import('@/features/execution/Undelivered'));
 const ExecBoqPortfolio = lazy(() => import('@/features/execution/BoqAnalysis'));
+const ExecBoqChanges = lazy(() => import('@/features/execution/BoqChanges'));
 const ExecSettings = lazy(() => import('@/features/execution/Settings'));
 const AllDeliverables = lazy(() => import('@/features/projects/AllDeliverables'));
 const TasksPage = lazy(() => import('@/features/tasks/Tasks'));
@@ -126,6 +127,7 @@ export const router = createBrowserRouter([
           { path: 'execution/pos/:id', element: el(ExecPoDetail, { module: 'execution', perms: EXEC_VIEW }) },
           { path: 'execution/work-orders', element: el(ExecWorkOrders, { module: 'execution', perms: EXEC_VIEW }) },
           { path: 'execution/work-orders/:id', element: el(ExecWorkOrderDetail, { module: 'execution', perms: EXEC_VIEW }) },
+          { path: 'execution/boq-changes', element: el(ExecBoqChanges, { module: 'execution', perms: ['execution.view_all', 'execution.boq_prepare', 'execution.boq_approve', 'execution.view_costs'] }) },
           { path: 'execution/analysis', element: el(ExecBoqPortfolio, { module: 'execution', perms: ['execution.view_costs'] }) },
           { path: 'execution/undelivered', element: el(ExecUndelivered, { module: 'execution', perms: EXEC_VIEW }) },
           { path: 'execution/settings', element: el(ExecSettings, { module: 'execution', perms: ['execution.configure'] }) },

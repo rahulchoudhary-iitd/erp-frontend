@@ -94,6 +94,50 @@ export function SetupPage() {
   );
 }
 
+/** Change the sign-in e-mail: a code is sent to the NEW address and only that code is needed. */
+function ChangeEmail({ current }: { current: string }) {
+  const { logout } = useAuth();
+  const toast = useToast();
+  const nav = useNavigate();
+  const [email, setEmail] = useState('');
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    try { const r: any = await api.post('/me/email/request', { email: email.trim() }); setSentTo(r.email); setCode(''); toast.success('Code sent', `Check ${r.email}.`); } catch (e) { toast.error(e); } finally { setBusy(false); }
+  };
+  const verify = async () => {
+    setBusy(true);
+    try {
+      const r: any = await api.post('/me/email/verify', { code });
+      toast.success('E-mail changed', `Sign in again with ${r.email}.`);
+      await logout();
+      nav('/login', { replace: true });
+    } catch (e) { toast.error(e); setBusy(false); }
+  };
+  return (
+    <div className="card space-y-4 p-5">
+      <div><h2 className="font-semibold">Change e-mail</h2><p className="mt-1 text-sm text-muted">Your sign-in e-mail is {current}. Enter the new one - we send a code to it, and that code is all you need.</p></div>
+      {!sentTo ? (
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (email.trim()) send(); }}>
+          <Field label="New e-mail"><Input type="email" autoComplete="email" leading={<Mail />} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" /></Field>
+          <Button type="submit" loading={busy} disabled={!email.trim()}>Send code</Button>
+        </form>
+      ) : (
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) verify(); }}>
+          <Field label={`6-digit code sent to ${sentTo}`} hint="Valid for 10 minutes. You will be signed out and sign in again with the new e-mail."><Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="tracking-[0.4em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} placeholder="••••••" autoFocus /></Field>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" loading={busy} disabled={code.length !== 6}>Verify and change</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={send}>Send a new code</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => { setSentTo(null); setCode(''); }}>Use another e-mail</Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export function AccountPage() {
   const { me } = useAuth();
   const toast = useToast();
@@ -110,6 +154,7 @@ export function AccountPage() {
           <ReportsToNote what="leave and regularisation requests" />
         </div>
       )}
+      {me?.kind === 'user' && <ChangeEmail current={me.user.email} />}
       <form className="card space-y-4 p-5" onSubmit={f.handleSubmit(async (v) => { try { await api.post('/auth/change-password', v); toast.success('Password changed'); f.reset(); } catch (e) { toast.error(e); } })}>
         <h2 className="font-semibold">Change password</h2>
         <Field label="Current password" error={f.formState.errors.currentPassword?.message}><PasswordInput autoComplete="current-password" {...f.register('currentPassword')} /></Field>

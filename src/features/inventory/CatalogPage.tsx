@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FolderPlus, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, FolderPlus, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,8 @@ import { api } from '@/lib/api';
 import { downloadCsv, readTable, toObjects } from '@/lib/csv';
 import { money, num } from '@/lib/format';
 import { useToast } from '@/lib/toast';
-import { ItemPicker } from './shared';
+import { useDebounced } from '@/lib/hooks';
+import { GroupCategoryFilter, ItemPicker } from './shared';
 
 // ----------------------------------------------------------------------------- items
 function ItemModal({ item, tree, onClose }: { item: any | null; tree: any[]; onClose: () => void }) {
@@ -72,18 +73,21 @@ function ItemsTab() {
   const [editing, setEditing] = useState<any | null>(null);
   const [tree, setTree] = useState<'group' | 'category' | null>(null);
   const [cat, setCat] = useState('');
+  const [grp, setGrp] = useState('');
+  const [q, setQ] = useState('');
+  const dq = useDebounced(q);
   const t = useQuery({ queryKey: ['inv-tree'], queryFn: () => api.get<any[]>('/inventory/tree') });
-  const stock = useQuery({ queryKey: ['stock', 'catalog', cat], queryFn: () => api.get('/inventory/stock', { categoryId: cat || undefined, limit: 200, includeInactive: true }) });
+  const stock = useQuery({ queryKey: ['stock', 'catalog', grp, cat, dq], queryFn: () => api.get('/inventory/stock', { groupId: grp || undefined, categoryId: cat || undefined, q: dq || undefined, limit: 200, includeInactive: true }) });
   const groups = t.data ?? [];
   return (
     <div className="grid gap-5 lg:grid-cols-[16rem_minmax(0,1fr)]">
       <Card className="h-fit p-3">
         <div className="mb-2 flex items-center justify-between px-2"><p className="text-sm font-semibold">Categories</p><div className="flex gap-1"><Button size="icon-sm" variant="ghost" title="New group" onClick={() => setTree('group')}><FolderPlus /></Button><Button size="icon-sm" variant="ghost" title="New category" disabled={!groups.length} onClick={() => setTree('category')}><Plus /></Button></div></div>
-        <button onClick={() => setCat('')} className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm ${!cat ? 'bg-brand-soft font-medium text-brand-strong' : 'hover:bg-surface-2'}`}>All items</button>
-        {groups.map((g) => <div key={g.id} className="mt-2"><p className="px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-muted">{g.name}</p>{g.categories.map((c: any) => <button key={c.id} onClick={() => setCat(c.id)} className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm ${cat === c.id ? 'bg-brand-soft font-medium text-brand-strong' : 'hover:bg-surface-2'}`}>{c.name}</button>)}</div>)}
+        <button onClick={() => { setCat(''); setGrp(''); }} className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm ${!cat && !grp ? 'bg-brand-soft font-medium text-brand-strong' : 'hover:bg-surface-2'}`}>All items</button>
+        {groups.map((g) => <div key={g.id} className="mt-2"><button onClick={() => { setGrp(g.id); setCat(''); }} className={`w-full rounded-lg px-2.5 py-1 text-left text-xs font-semibold uppercase tracking-wide ${grp === g.id && !cat ? 'bg-brand-soft text-brand-strong' : 'text-muted hover:bg-surface-2'}`}>{g.name}</button>{g.categories.map((c: any) => <button key={c.id} onClick={() => { setGrp(g.id); setCat(c.id); }} className={`w-full rounded-lg px-2.5 py-1.5 text-left text-sm ${cat === c.id ? 'bg-brand-soft font-medium text-brand-strong' : 'hover:bg-surface-2'}`}>{c.name}</button>)}</div>)}
       </Card>
       <div className="space-y-3">
-        <div className="flex justify-end"><Button onClick={() => setEditing({})} disabled={!groups.some((g) => g.categories.length)}><Plus />New item</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-3"><div className="w-56"><Input leading={<Search />} placeholder="Search items or SKU…" value={q} onChange={(e) => setQ(e.target.value)} /></div><GroupCategoryFilter value={{ groupId: grp, categoryId: cat }} onChange={(v) => { setGrp(v.groupId); setCat(v.categoryId); }} /></div><Button onClick={() => setEditing({})} disabled={!groups.some((g) => g.categories.length)}><Plus />New item</Button></div>
         <DataTable loading={stock.isLoading} data={stock.data?.items ?? []} empty={{ title: "No items", description: "Create a group and category, then add items — or import a spreadsheet." }}
           columns={[
             { header: 'Item', accessorKey: 'name', cell: ({ row: { original: i } }: any) => <div><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.group} › {i.category}{i.sku ? ` · ${i.sku}` : ''}</p></div> },

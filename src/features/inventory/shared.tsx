@@ -33,6 +33,20 @@ export function PlantStoreFilter({ value, onChange }: { value: { plantId: string
   );
 }
 
+/** Group and category filters for item lists; picking a group narrows the category list to it. */
+export function GroupCategoryFilter({ value, onChange }: { value: { groupId: string; categoryId: string }; onChange: (v: { groupId: string; categoryId: string }) => void }) {
+  const { data } = useQuery({ queryKey: ['inv-tree'], queryFn: () => api.get<any[]>('/inventory/tree'), staleTime: 60_000 });
+  const groups = data ?? [];
+  if (!groups.length) return null;
+  const cats = groups.filter((g) => !value.groupId || g.id === value.groupId).flatMap((g) => g.categories.map((c: any) => ({ value: c.id, label: c.name, hint: value.groupId ? undefined : g.name })));
+  return (
+    <>
+      <div className="w-44"><Select allowEmpty emptyLabel="All groups" placeholder="All groups" value={value.groupId} onChange={(v) => onChange({ groupId: v, categoryId: '' })} options={groups.map((g) => ({ value: g.id, label: g.name }))} /></div>
+      <div className="w-48"><Select allowEmpty emptyLabel="All categories" placeholder="All categories" value={value.categoryId} onChange={(v) => onChange({ ...value, categoryId: v })} options={cats} /></div>
+    </>
+  );
+}
+
 /** How much of an item every store holds, with the chosen store marked - helps pick the store for a request line. */
 export function StockHint({ stores, qtys, unit, chosen }: { stores: Array<{ id: string; name: string }>; qtys?: Record<string, number>; unit?: string; chosen?: string }) {
   const held = stores.filter((s) => (qtys?.[s.id] ?? 0) > 0);

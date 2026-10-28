@@ -16,7 +16,7 @@ import { cn } from '@/lib/cn';
 import { money, num } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
 import { useToast } from '@/lib/toast';
-import { PlantStoreFilter } from './shared';
+import { GroupCategoryFilter, PlantStoreFilter } from './shared';
 
 function ItemSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const { data } = useQuery({ queryKey: ['item', id], queryFn: () => api.get(`/inventory/items/${id}`), enabled: !!id });
@@ -41,8 +41,9 @@ export default function StockPage() {
   const [low, setLow] = useState(false);
   const [page, setPage] = useState(1);
   const [pf, setPf] = useState({ plantId: '', storeId: '' });
+  const [gc, setGc] = useState({ groupId: '', categoryId: '' });
   const [sel, setSel] = useState<string | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ['stock', dq, low, pf, page], queryFn: () => api.get('/inventory/stock', { q: dq, lowOnly: low, plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, page, limit: 40 }), placeholderData: (p) => p });
+  const { data, isLoading } = useQuery({ queryKey: ['stock', dq, low, pf, gc, page], queryFn: () => api.get('/inventory/stock', { q: dq, lowOnly: low, groupId: gc.groupId || undefined, categoryId: gc.categoryId || undefined, plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, page, limit: 40 }), placeholderData: (p) => p });
   const summary = useQuery({ queryKey: ['stock-value'], queryFn: () => api.get('/inventory/value') });
   const cols = [
     { header: 'Item', accessorKey: 'name', cell: ({ row: { original: i } }: any) => <div><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.group} › {i.category}{i.sku ? ` · ${i.sku}` : ''}</p></div> },
@@ -65,6 +66,7 @@ export default function StockPage() {
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="min-w-[14rem] flex-1 sm:max-w-xs"><Input leading={<Search />} placeholder="Search items or SKU…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+        <GroupCategoryFilter value={gc} onChange={(v) => { setGc(v); setPage(1); }} />
         <PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={low} onChange={(e) => { setLow(e.target.checked); setPage(1); }} />Low stock only</label>
       </div>

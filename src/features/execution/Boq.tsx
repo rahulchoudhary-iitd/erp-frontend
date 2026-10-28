@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, Download, FilePlus2, Pencil, Plus, Send, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, BookmarkPlus, Check, Download, FilePlus2, LayoutTemplate, Pencil, Plus, Send, Trash2, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -44,6 +44,57 @@ const toDto = (l: any) => ({ kind: l.kind, itemId: l.kind === 'material' ? l.ite
 
 const DEMO = [['Kind', 'Item / description', 'Unit', 'Qty', 'Rate'], ['material', 'Cement 50kg bag', '', '1200', '380'], ['labour', 'Masonry labour', 'day', '300', '750'], ['work', 'Waterproofing of terrace', 'sqft', '4200', '45']];
 
+/** Pick a saved BOQ template and put its lines (quantities scaled) into the draft. */
+function TemplatePicker({ onApply, onClose }: { onApply: (lines: any[], skipped: string[]) => void; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data, isLoading } = useQuery({ queryKey: ['exec-boq-templates'], queryFn: () => api.get<any[]>('/execution/boq-templates') });
+  const [id, setId] = useState('');
+  const [scale, setScale] = useState('100');
+  const apply = useMutation({
+    mutationFn: () => api.get<any>(`/execution/boq-templates/${id}`),
+    onSuccess: (t) => { const k = (+scale || 100) / 100; onApply(t.lines.map((l: any) => ({ ...l, qty: Math.round(l.qty * k * 10000) / 10000 })), t.skipped); onClose(); },
+    onError: (e) => toast.error(e),
+  });
+  const del = useMutation({
+    mutationFn: () => api.del(`/execution/boq-templates/${id}`),
+    onSuccess: () => { toast.success('Template deleted'); setId(''); qc.invalidateQueries({ queryKey: ['exec-boq-templates'] }); }, onError: (e) => toast.error(e),
+  });
+  const t = (data ?? []).find((x) => x.id === id);
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title="Start from a template" description="The template's lines are added to this draft. Material lines whose item is already in the draft are skipped."
+      footer={<><Button variant="ghost" className="mr-auto text-bad" disabled={!id} loading={del.isPending} onClick={() => confirm(`Delete the template "${t?.name}"?`) && del.mutate()}><Trash2 />Delete</Button><Button variant="ghost" onClick={onClose}>Cancel</Button><Button disabled={!id || !(+scale > 0)} loading={apply.isPending} onClick={() => apply.mutate()}>Use template</Button></>}>
+      {isLoading ? <Skeleton className="h-24" /> : !data?.length ? <p className="text-sm text-muted">No templates yet. Open a site's BOQ and choose "Save as template".</p> : (
+        <div className="space-y-4">
+          <Field label="Template"><Select value={id} onChange={setId} options={data.map((x) => ({ value: x.id, label: `${x.name} · ${x.lineCount} lines` }))} placeholder="Choose a template" /></Field>
+          {t && <p className="text-sm text-muted">{t.description ? `${t.description} · ` : ''}{t.sourceProjectName ? `From ${t.sourceProjectName} · ` : ''}{money(t.totalAmount)} at 100%</p>}
+          <Field label="Scale quantities to %" hint="100 keeps them as saved; 150 makes everything one and a half times"><Input type="number" min="1" step="any" value={scale} onChange={(e) => setScale(e.target.value)} /></Field>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function SaveTemplate({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const m = useMutation({
+    mutationFn: () => api.post('/execution/boq-templates', { name: name.trim(), description: description.trim() || undefined, projectId }),
+    onSuccess: () => { toast.success('Template saved'); qc.invalidateQueries({ queryKey: ['exec-boq-templates'] }); onClose(); }, onError: (e) => toast.error(e),
+  });
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title="Save as template" description="Keeps this BOQ's lines, quantities and rates so another site can start from them."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!name.trim()} onClick={() => m.mutate()}>Save template</Button></>}>
+      <div className="space-y-4">
+        <Field label="Name" required><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. 2BHK interior" /></Field>
+        <Field label="Description"><Input value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+      </div>
+    </Modal>
+  );
+}
+
 function BoqEditor({ projectId, boq, onClose }: { projectId: string; boq: any | null; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -51,6 +102,7 @@ function BoqEditor({ projectId, boq, onClose }: { projectId: string; boq: any | 
   const fileRef = useRef<HTMLInputElement>(null);
   const [lines, setLines] = useState<any[]>(boq?.lines?.length ? boq.lines.map((l: any) => ({ key: l.id, kind: l.kind, itemId: l.itemId ?? '', description: l.description, unit: l.unit, qty: String(l.qty), rate: String(l.rate ?? '') })) : [blank()]);
   const [flag, setFlag] = useState('');
+  const [picking, setPicking] = useState(false);
   const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const filled = lines.filter((l) => l.itemId || l.description || l.qty);
   const dupe = new Set(filled.filter((l) => l.kind === 'material').map((l) => l.itemId)).size !== filled.filter((l) => l.kind === 'material').length;
@@ -59,6 +111,13 @@ function BoqEditor({ projectId, boq, onClose }: { projectId: string; boq: any | 
     mutationFn: () => api.put(`/execution/sites/${projectId}/boq`, { lines: filled.map(toDto), flagPercent: flag === '' ? undefined : +flag }),
     onSuccess: () => { toast.success('BOQ saved as draft'); qc.invalidateQueries({ queryKey: ['exec-boq'] }); onClose(); }, onError: (e) => toast.error(e),
   });
+  const fromTemplate = (add: any[], skipped: string[]) => {
+    const have = new Set(filled.filter((l) => l.kind === 'material').map((l) => l.itemId));
+    const fresh = add.filter((l) => l.kind !== 'material' || !have.has(l.itemId));
+    setLines([...filled, ...fresh.map((l) => ({ ...blank(), kind: l.kind, itemId: l.itemId ?? '', description: l.description, unit: l.unit, qty: String(l.qty), rate: String(l.rate) }))]);
+    const notes = [fresh.length < add.length && `${add.length - fresh.length} already in the draft`, skipped.length && `no longer in the catalog: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`].filter(Boolean);
+    if (notes.length) toast.error(`Skipped - ${notes.join('; ')}`);
+  };
   const importFile = async (file?: File) => {
     if (!file) return;
     try {
@@ -82,11 +141,12 @@ function BoqEditor({ projectId, boq, onClose }: { projectId: string; boq: any | 
       <div className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Flag at % of BOQ" hint={boq ? `Now ${num(boq.flagPercent)}% - leave empty to keep it` : 'Empty uses the company setting'} className="w-56"><Input type="number" min="1" max="1000" value={flag} onChange={(e) => setFlag(e.target.value)} /></Field>
-          <div className="ml-auto flex gap-2"><Button variant="ghost" onClick={() => downloadCsv('boq-demo.csv', DEMO)}><Download />Demo file</Button><Button variant="outline" onClick={() => fileRef.current?.click()}><Upload />Import</Button></div>
+          <div className="ml-auto flex gap-2"><Button variant="outline" onClick={() => setPicking(true)}><LayoutTemplate />Template</Button><Button variant="ghost" onClick={() => downloadCsv('boq-demo.csv', DEMO)}><Download />Demo file</Button><Button variant="outline" onClick={() => fileRef.current?.click()}><Upload />Import</Button></div>
         </div>
         <div className="hidden grid-cols-[8rem_minmax(0,1fr)_5rem_6rem_7rem_auto] gap-2 px-1 text-xs font-medium text-muted sm:grid"><span>Kind</span><span>Item / description</span><span>Unit</span><span>Qty</span><span>Rate</span><span /></div>
         <div className="space-y-2">{lines.map((l, i) => <LineEditor key={l.key} l={l} set={(p) => set(i, p)} onRemove={lines.length > 1 ? () => setLines(lines.filter((_, j) => j !== i)) : undefined} />)}</div>
         {dupe && <p className="text-sm text-bad">Each item can appear only once.</p>}
+        {picking && <TemplatePicker onApply={fromTemplate} onClose={() => setPicking(false)} />}
         <Button variant="outline" size="sm" onClick={() => setLines([...lines, blank()])}><Plus />Add line</Button>
       </div>
     </Modal>
@@ -194,6 +254,7 @@ export function BoqTab({ projectId }: { projectId: string }) {
   const [editing, setEditing] = useState(false);
   const [changing, setChanging] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: ['exec-boq'] });
   const act = useMutation({ mutationFn: ({ path, body }: any) => api.post(path, body), onSuccess: () => { toast.success('Done'); refresh(); }, onError: (e) => toast.error(e) });
   if (isLoading) return <Skeleton className="h-48" />;
@@ -210,6 +271,7 @@ export function BoqTab({ projectId }: { projectId: string }) {
         <Fact label="Prepared by">{b.preparedByName ?? '—'}</Fact>
         <Fact label="Approved by">{b.approvedByName ? `${b.approvedByName} · ${fmtDateTime(b.approvedAt)}` : '—'}</Fact>
         <div className="ml-auto flex flex-wrap gap-2">
+          {can('execution.boq_prepare') && <Button variant="ghost" onClick={() => setSaving(true)}><BookmarkPlus />Save as template</Button>}
           {editable && can('execution.boq_prepare') && <><Button variant="outline" onClick={() => setEditing(true)}><Pencil />Edit</Button><Button loading={act.isPending} onClick={() => act.mutate({ path: `/execution/sites/${projectId}/boq/submit` })}><Send />Submit for approval</Button></>}
           {b.status === 'submitted' && can('execution.boq_approve') && b.preparedBy !== me?.user.id && <><Button variant="outline" className="text-bad" onClick={() => setRejecting(true)}><X />Send back</Button><Button loading={act.isPending} onClick={() => act.mutate({ path: `/execution/sites/${projectId}/boq/decision`, body: { approve: true } })}><Check />Approve</Button></>}
           {b.status === 'approved' && can('execution.boq_prepare') && <Button variant="outline" onClick={() => setChanging(true)}><Pencil />Request change</Button>}
@@ -233,6 +295,7 @@ export function BoqTab({ projectId }: { projectId: string }) {
       <Changes projectId={projectId} />
       <Card className="p-5"><p className="mb-4 text-sm font-semibold">BOQ history</p><Timeline items={b.history} /></Card>
       {editing && <BoqEditor projectId={projectId} boq={b} onClose={() => setEditing(false)} />}
+      {saving && <SaveTemplate projectId={projectId} onClose={() => setSaving(false)} />}
       {changing && <ChangeEditor projectId={projectId} boq={b} onClose={() => setChanging(false)} />}
       {rejecting && <ReasonModal destructive title="Send the BOQ back" action="Send back" onSubmit={(reason) => api.post(`/execution/sites/${projectId}/boq/decision`, { approve: false, reason: reason || undefined }).then(refresh)} onClose={() => setRejecting(false)} />}
     </div>

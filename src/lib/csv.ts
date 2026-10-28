@@ -54,6 +54,28 @@ export function toObjects(rows: string[][], aliases: Record<string, string[]>): 
   return rows.slice(1).map((r) => Object.fromEntries(Object.entries(idx).map(([f, i]) => [f, (r[i] ?? '').trim()])));
 }
 
+const colLetter = (i: number) => { let s = '', n = i; do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0); return s; };
+
+/** Columns that hold data but would not be read by `toObjects` (no header, an unknown header, or a repeated one). */
+export function ignoredColumns(rows: string[][], aliases: Record<string, string[]>): string[] {
+  if (!rows.length) return [];
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const head = rows[0].map(norm);
+  const used = new Set<number>();
+  for (const [field, names] of Object.entries(aliases)) {
+    const i = head.findIndex((h) => [field, ...names].map(norm).includes(h));
+    if (i >= 0) used.add(i);
+  }
+  const width = Math.max(...rows.map((r) => r.length));
+  const out: string[] = [];
+  for (let i = 0; i < width; i++) {
+    if (used.has(i) || !rows.slice(1).some((r) => (r[i] ?? '').trim())) continue;
+    const title = (rows[0][i] ?? '').trim();
+    out.push(title ? `Column ${colLetter(i)} "${title}"` : `Column ${colLetter(i)} (no header)`);
+  }
+  return out;
+}
+
 /** Saves rows as a CSV file (opens cleanly in Excel) - used for demo import files. */
 export function downloadCsv(filename: string, rows: string[][]) {
   const csv = '\ufeff' + rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n');

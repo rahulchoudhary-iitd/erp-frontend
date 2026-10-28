@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv, sniffTable, toObjects } from './csv';
+import { ignoredColumns, parseCsv, sniffTable, toObjects } from './csv';
 
 describe('sniffTable', () => {
   it('tells the format from the first bytes, not the name', () => {
@@ -22,5 +22,16 @@ describe('toObjects', () => {
   it('maps headers through aliases, ignoring case and spacing', () => {
     const rows = [[' Item Name ', 'QTY'], ['Hinge', '4']];
     expect(toObjects(rows, { name: ['item name'], qty: ['qty', 'quantity'] })).toEqual([{ name: 'Hinge', qty: '4' }]);
+  });
+});
+
+describe('ignoredColumns', () => {
+  const aliases = { name: ['name'], qty: ['qty', 'quantity'], unitCost: ['unit cost'] };
+  it('names columns that hold data but would not be read', () => {
+    const rows = [['Name', '', 'Colour', 'Qty', 'Qty'], ['A', '5', 'red', '1', '2'], ['B', '6', '', '3', '4']];
+    expect(ignoredColumns(rows, aliases)).toEqual(['Column B (no header)', 'Column C "Colour"', 'Column E "Qty"']);
+  });
+  it('ignores empty columns and understood ones', () => {
+    expect(ignoredColumns([['Name', 'Qty', ''], ['A', '1', ''], ['B', '', '']], aliases)).toEqual([]);
   });
 });

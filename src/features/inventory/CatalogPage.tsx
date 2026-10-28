@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus'
 import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { downloadCsv, readTable, toObjects } from '@/lib/csv';
+import { downloadCsv, ignoredColumns, readTable, toObjects } from '@/lib/csv';
 import { money, num } from '@/lib/format';
 import { useToast } from '@/lib/toast';
 import { useDebounced } from '@/lib/hooks';
@@ -156,14 +156,15 @@ function ImportTab() {
   const [rows, setRows] = useState<any[]>([]);
   const [file, setFile] = useState('');
   const [plan, setPlan] = useState<any | null>(null);
+  const [ignored, setIgnored] = useState<string[]>([]);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const check = useMutation({
-    mutationFn: (r: any[]) => api.post('/inventory/import', { rows: r, preview: true }),
+    mutationFn: ({ rows: r, skipped }: { rows: any[]; skipped: string[] }) => api.post('/inventory/import', { rows: r, preview: true, ignoredColumns: skipped }),
     onSuccess: (p: any) => { setPlan(p); setOnlyProblems(!p.ok); },
     onError: (e) => toast.error(e),
   });
   const save = useMutation({
-    mutationFn: () => api.post('/inventory/import', { rows }),
+    mutationFn: () => api.post('/inventory/import', { rows, ignoredColumns: ignored }),
     onSuccess: (r: any) => {
       toast.success(`Imported ${r.created} item${r.created === 1 ? '' : 's'}`, `${r.openings} with opening stock worth ${money(r.stockValue)}${r.groups || r.categories ? ` · ${r.groups} new group${r.groups === 1 ? '' : 's'}, ${r.categories} new categor${r.categories === 1 ? 'y' : 'ies'}` : ''}`);
       setRows([]); setPlan(null); setFile('');
@@ -178,12 +179,15 @@ function ImportTab() {
     if (!f) return;
     setPlan(null);
     try {
-      const objs = toObjects(await readTable(f), ALIASES).filter((r) => Object.values(r).some((v) => String(v ?? '').trim()));
+      const table = await readTable(f);
+      const skipped = ignoredColumns(table, ALIASES);
+      setIgnored(skipped);
+      const objs = toObjects(table, ALIASES).filter((r) => Object.values(r).some((v) => String(v ?? '').trim()));
       if (!objs.length) return toast.warn('No rows found in that file', 'The first row must be the header, with at least Group, Category, Name and Unit columns.');
       const parsed = objs.map((r) => ({ ...r, reorderLevel: toNum(r.reorderLevel), openingQty: toNum(r.openingQty), unitCost: toNum(r.unitCost) }));
       setRows(parsed);
       setFile(f.name);
-      check.mutate(parsed);
+      check.mutate({ rows: parsed, skipped });
     } catch (e) { toast.error(e); }
   };
   const shown = (plan?.rows ?? []).filter((r: any) => !onlyProblems || r.errors.length);
@@ -202,7 +206,8 @@ function ImportTab() {
       {plan && (
         <div className="mt-5 space-y-3">
           <div className={plan.ok ? 'rounded-lg border border-ok/30 bg-ok-soft p-3 text-sm' : 'rounded-lg border border-bad/30 bg-bad-soft p-3 text-sm'}>
-            <p className="font-medium">{plan.ok ? `Ready: ${file} - every row is correct.` : `${sm.invalid} of ${sm.rows} row${sm.rows === 1 ? '' : 's'} need fixing - nothing will be imported until the sheet is correct.`}</p>
+            <p className="font-medium">{plan.ok ? `Ready: ${file} - every row is correct.` : `${sm.invalid ? `${sm.invalid} of ${sm.rows} row${sm.rows === 1 ? '' : 's'} need fixing` : 'The sheet needs fixing'} - nothing will be imported until the sheet is correct.`}</p>
+            {!!plan.sheetErrors?.length && <ul className="mt-1 list-disc pl-5 text-bad">{plan.sheetErrors.map((x: string) => <li key={x}>{x}</li>)}</ul>}
             <p className="mt-0.5 text-muted">{sm.rows} item{sm.rows === 1 ? '' : 's'} · {sm.withStock} with opening stock worth {money(sm.stockValue)} · {sm.newGroups} new group{sm.newGroups === 1 ? '' : 's'} · {sm.newCategories} new categor{sm.newCategories === 1 ? 'y' : 'ies'}</p>
           </div>
           {!plan.ok && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />Only rows with problems</label>}

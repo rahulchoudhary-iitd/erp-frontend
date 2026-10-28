@@ -9,10 +9,16 @@ export const pushSupported = () => typeof window !== 'undefined' && 'serviceWork
 /** this browser is subscribed, so the service worker is the one that alerts */
 export const pushActive = () => { try { return pushSupported() && Notification.permission === 'granted' && !!localStorage.getItem(FLAG); } catch { return false; } };
 
+/** why the last attempt to subscribe failed (shown in Notification settings) */
+export let lastPushError: string | null = null;
+
 let registering: Promise<ServiceWorkerRegistration | null> | null = null;
+/** Registers the service worker and resolves once it is ACTIVE - subscribing before that fails ("no active Service Worker"). */
 export function registerWorker() {
   if (!pushSupported()) return Promise.resolve(null);
-  registering ??= navigator.serviceWorker.register('/sw.js').catch(() => null);
+  registering ??= navigator.serviceWorker.register('/sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .catch((e) => { lastPushError = `Service worker: ${e?.message ?? e}`; registering = null; return null; });
   return registering;
 }
 
@@ -24,19 +30,27 @@ const keyBytes = (b64: string) => {
 
 /** Subscribe (or refresh the subscription) and tell the server. Needs notification permission already granted. */
 export async function enablePush(publicKey?: string | null) {
-  if (!pushSupported() || Notification.permission !== 'granted') return false;
+  if (!pushSupported()) { lastPushError = 'This browser does not support push notifications'; return false; }
+  if (Notification.permission !== 'granted') { lastPushError = 'Notifications are not allowed for this site'; return false; }
   const key = publicKey ?? (await api.get<any>('/notifications/preferences').catch(() => null))?.push?.publicKey;
-  if (!key) return false;
+  if (!key) { lastPushError = 'Push is not set up on the server'; return false; }
   const reg = await registerWorker();
   if (!reg) return false;
   try {
     let sub = await reg.pushManager.getSubscription();
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    // a subscription made with another key (e.g. before the keys were set) cannot be reused
+    const current = sub?.options?.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+    const want = keyBytes(key);
+    if (sub && current && (current.length !== want.length || current.some((b, i) => b !== want[i]))) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
     const json = sub.toJSON() as any;
     await api.post('/notifications/push-subscriptions', { endpoint: json.endpoint, keys: json.keys });
     try { localStorage.setItem(FLAG, json.endpoint); } catch { /* private mode */ }
+    lastPushError = null;
     return true;
-  } catch {
+  } catch (e: any) {
+    lastPushError = e?.message ?? String(e);
+    console.warn('Push subscription failed:', e);
     return false;
   }
 }

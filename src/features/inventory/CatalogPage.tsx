@@ -45,7 +45,7 @@ function ItemModal({ item, tree, onClose }: { item: any | null; tree: any[]; onC
         <Field label="Unit" required hint="e.g. pcs, kg, m"><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} /></Field>
         <Field label="SKU"><Input value={f.sku} onChange={(e) => setF({ ...f, sku: e.target.value })} /></Field>
         <Field label="Reorder level" hint="Flag as low below this quantity"><Input type="number" min="0" step="any" value={f.reorderLevel} onChange={(e) => setF({ ...f, reorderLevel: e.target.value })} /></Field>
-        {isNew && <OpeningBalances stores={stores.filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, hint: s.plantName }))} value={opening} onChange={setOpening} />}
+        {isNew && <OpeningBalances stores={stores.filter((s) => s.active && s.canChangeStock).map((s) => ({ id: s.id, name: s.name, hint: s.plantName }))} hidden={stores.filter((s) => s.active && !s.canChangeStock).length} value={opening} onChange={setOpening} />}
         <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
       </div>
     </Modal>
@@ -211,6 +211,7 @@ function ImportTab() {
           <li><b className="text-fg">Required columns:</b> Group, Category, Name, Unit. <b className="text-fg">Optional:</b> SKU, Reorder level.</li>
           <li><b className="text-fg">Opening stock, store by store:</b> add two columns for every store that holds stock, named after the store - <code className="rounded bg-surface px-1">Qty (Store name)</code> and <code className="rounded bg-surface px-1">Unit cost (Store name)</code>. Leave them empty for a store that holds none.{storeNames.length > 0 && <> Your stores: {storeNames.map((n) => <code key={n} className="mr-1 rounded bg-surface px-1">{n}</code>)}</>}</li>
           <li>A quantity needs its unit cost, and a cost needs its quantity. Store names must match the stores above.</li>
+          <li><b className="text-fg">Only a store's manager (or the Admin) can enter opening stock for that store, and a store needs a manager before any stock can be entered.</b> A row for a store you do not manage rejects the whole sheet.</li>
           <li>Each item is registered once. Items already in the catalog, repeated names and reused SKUs are rejected; change existing stock with a stock adjustment.</li>
           <li>Older sheets with single <code className="rounded bg-surface px-1">Qty</code>, <code className="rounded bg-surface px-1">Unit cost</code> and <code className="rounded bg-surface px-1">Store</code> columns still work (one store per item).</li>
           <li><b className="text-fg">Nothing is imported unless every row is correct.</b> You see a preview first, with each problem listed against its row. Columns with data that are not recognised also stop the import.</li>

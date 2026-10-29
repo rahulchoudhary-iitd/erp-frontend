@@ -15,6 +15,7 @@ import { Avatar, PageHeader, Stat } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import OpeningBalances, { openingLines, type OpeningInput } from '@/components/OpeningBalances';
+import StockUploadModal from '@/components/StockUploadModal';
 import { downloadCsv, ignoredColumns, readTable, storeColumns, toCatalogRows } from '@/lib/csv';
 import { money, num } from '@/lib/format';
 import { idOf } from '@/lib/queries';
@@ -40,7 +41,7 @@ function ItemModal({ item, onClose }: { item: Partial<ExecItem> | null; onClose:
         <Field label="Name" required className="sm:col-span-2"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Unit" required hint="bag, ton, nos…"><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} /></Field>
         <Field label="Group"><Input value={f.group} onChange={(e) => setF({ ...f, group: e.target.value })} /></Field>
-        {isNew && <OpeningBalances stores={execStores.map((x: any) => ({ id: x.id, name: x.name }))} value={opening} onChange={setOpening} costLabel="Rate" />}
+        {isNew && <OpeningBalances stores={execStores.filter((x: any) => x.canChangeStock).map((x: any) => ({ id: x.id, name: x.name }))} hidden={execStores.filter((x: any) => !x.canChangeStock).length} value={opening} onChange={setOpening} costLabel="Rate" />}
         <Field label="Reorder level" hint="Flag as low at or below this"><Input type="number" min="0" step="any" value={f.reorderLevel} onChange={(e) => setF({ ...f, reorderLevel: e.target.value })} /></Field>
       </div>
     </Modal>
@@ -51,7 +52,7 @@ function AdjustModal({ item, onClose }: { item: ExecItem | null; onClose: () => 
   const toast = useToast();
   const qc = useQueryClient();
   const { stores } = useExecStores();
-  const mine = stores.filter((x) => x.mine);
+  const mine = stores.filter((x: any) => x.canChangeStock);
   const [f, setF] = useState({ delta: '', reason: '', rate: '', storeId: '' });
   const storeId = f.storeId || mine[0]?.id || '';
   const held = item?.stores?.find((x) => x.storeId === storeId)?.qty ?? 0;
@@ -128,6 +129,7 @@ function ImportModal({ open, onClose }: { open: boolean; onClose: () => void }) 
           <li><b className="text-fg">Required columns:</b> Name, Unit. <b className="text-fg">Optional:</b> Group.</li>
           <li><b className="text-fg">Opening stock, store by store:</b> add two columns for every store that holds stock, named after the store - <code className="rounded bg-surface px-1">Qty (Store name)</code> and <code className="rounded bg-surface px-1">Rate (Store name)</code>, the rate being the cost of one unit. Leave them empty for a store that holds none.{storeNames.length > 0 && <> Your stores: {storeNames.map((n) => <code key={n} className="mr-1 rounded bg-surface px-1">{n}</code>)}</>}</li>
           <li>A quantity needs its rate, and a rate needs its quantity. Store names must match the stores above.</li>
+          <li><b className="text-fg">Only a store's manager (or the Admin) can enter opening stock for that store, and a store needs a manager before any stock can be entered.</b> A row for a store you do not manage rejects the whole sheet.</li>
           <li>Each item is registered once. Items already in the catalog and repeated names are rejected; change existing stock with a store adjustment.</li>
           <li>Older sheets with single <code className="rounded bg-surface px-1">Qty</code>, <code className="rounded bg-surface px-1">Rate</code> (and optional <code className="rounded bg-surface px-1">Store</code>) columns still work; without a Store the quantity goes to the default store.</li>
           <li>You see a preview first, with each problem listed against its row. Columns with data that are not recognised also stop the import.</li>
@@ -283,12 +285,14 @@ export default function StorePage() {
   const [edit, setEdit] = useState<Partial<ExecItem> | null>(null);
   const [adjust, setAdjust] = useState<ExecItem | null>(null);
   const [importing, setImporting] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
+  const { stores: myStores } = useExecStores();
   const { data, isLoading } = useExecItems(true);
   const rows = (data ?? []).filter((i) => i.name.toLowerCase().includes(q.toLowerCase()) && (!low || i.low));
   const lowCount = (data ?? []).filter((i) => i.low && i.active).length;
   return (
     <>
-      <PageHeader title="Stores" description="What each store holds and who runs it. Procurement decides which store serves a site request." actions={can('execution.catalog') && <><Button variant="outline" onClick={() => setImporting(true)}><Upload />Import</Button><Button onClick={() => setEdit({})}><Plus />New item</Button></>} />
+      <PageHeader title="Stores" description="What each store holds and who runs it. Procurement decides which store serves a site request." actions={<>{can('execution.store', 'execution.store_manager') && <Button variant="outline" onClick={() => setAdjusting(true)}><Scale />Upload adjustments</Button>}{can('execution.catalog') && <><Button variant="outline" onClick={() => setImporting(true)}><Upload />Import</Button><Button onClick={() => setEdit({})}><Plus />New item</Button></>}</>} />
       <Tabs defaultValue="stores">
         <TabsList><TabsTrigger value="stores">Stores</TabsTrigger><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="txns">Transactions</TabsTrigger><TabsTrigger value="vendors">Vendors</TabsTrigger></TabsList>
         <TabsContent value="stores"><StoresTab /></TabsContent>
@@ -313,6 +317,9 @@ export default function StorePage() {
       {edit && <ItemModal key={edit.id ?? 'new'} item={edit} onClose={() => setEdit(null)} />}
       <AdjustModal item={adjust} onClose={() => setAdjust(null)} />
       <ImportModal open={importing} onClose={() => setImporting(false)} />
+      <StockUploadModal open={adjusting} onClose={() => setAdjusting(false)} endpoint="/execution/items/adjust-import" title="Upload stock adjustments" invalidate={[['exec-items'], ['exec-stores'], ['exec-txns']]} doneText={(r) => `${r.adjusted} adjustment${r.adjusted === 1 ? '' : 's'} applied`}
+        intro={<li><b className="text-fg">Changes apply at once</b> and are recorded against the store with your reason.</li>}
+        demo={() => { const items = (data ?? []).slice(0, 2).map((i) => i.name); const s = myStores.find((x: any) => x.canChangeStock)?.name ?? 'Central store'; return [['Item', 'Store', 'Increase/Decrease', 'Qty', 'Price', 'Reason'], [items[0] ?? 'Cement 50kg bag', s, 'Increase', '50', '385', 'Count correction'], [items[1] ?? 'River sand', s, 'Decrease', '10', '', 'Damaged']]; }} />
     </>
   );
 }

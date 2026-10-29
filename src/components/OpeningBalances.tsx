@@ -19,15 +19,16 @@ export function openingLines(v: OpeningInput) {
 }
 
 /** Opening stock for a new item: one row per store, a quantity and the cost of each unit. Leave a store empty if it holds none. */
-export default function OpeningBalances({ stores, value, onChange, costLabel = 'Unit cost' }: { stores: StoreRef[]; value: OpeningInput; onChange: (v: OpeningInput) => void; costLabel?: string }) {
+export default function OpeningBalances({ stores, value, onChange, costLabel = 'Unit cost', hidden = 0 }: { stores: StoreRef[]; value: OpeningInput; onChange: (v: OpeningInput) => void; costLabel?: string; hidden?: number }) {
   const { lines, invalid } = openingLines(value);
   const total = lines.reduce((a, l) => a + l.qty * l.cost, 0);
   const set = (id: string, p: Partial<{ qty: string; cost: string }>) => onChange({ ...value, [id]: { ...(value[id] ?? { qty: '', cost: '' }), ...p } });
-  if (!stores.length) return null;
+  if (!stores.length) return hidden ? <p className="rounded-xl border p-4 text-sm text-muted sm:col-span-2">Opening balances can only be entered by the manager of a store (or the Admin), and a store needs a manager first. You do not manage any store, so this item will be created without stock; its store manager can add stock with a stock adjustment.</p> : null;
   return (
     <div className="rounded-xl border p-4 sm:col-span-2">
       <p className="text-sm font-semibold">Opening balance by store</p>
       <p className="mt-0.5 text-xs text-muted">Enter the stock each store already holds, with the {costLabel.toLowerCase()} of those units. Leave a store empty if it holds none; you can add stock later with a stock adjustment.</p>
+      {hidden > 0 && <p className="mt-1 text-xs text-muted">Only a store's manager (or the Admin) can enter its opening balance, so the {hidden} store{hidden === 1 ? '' : 's'} you do not manage - or that {hidden === 1 ? 'has' : 'have'} no manager yet - {hidden === 1 ? 'is' : 'are'} not listed.</p>}
       <div className="mt-3 grid grid-cols-[minmax(0,1fr)_6.5rem_7.5rem_6rem] items-center gap-x-3 gap-y-2 text-sm">
         <span className="text-xs font-medium text-muted">Store</span><span className="text-xs font-medium text-muted">Quantity</span><span className="text-xs font-medium text-muted">{costLabel}</span><span className="text-right text-xs font-medium text-muted">Value</span>
         {stores.map((s) => {

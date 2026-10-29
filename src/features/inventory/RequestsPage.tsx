@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClipboardList, PackageCheck, PackageX, Plus, Repeat2, Trash2, Truck, Undo2 } from 'lucide-react';
+import { ClipboardList, PackageCheck, PackageX, Plus, Repeat2, Trash2, Truck, Undo2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -15,6 +15,7 @@ import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { fmtDateTime, money, num } from '@/lib/format';
+import StockUploadModal from '@/components/StockUploadModal';
 import { idOf, usePlants, useProjects } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { AdjustmentSheet, ReturnSheet } from './DocSheet';
@@ -175,7 +176,11 @@ function AdjustmentsTab() {
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState<any | null>(null);
   const [f, setF] = useState<any>({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '', storeId: '' });
-  const { storeOptions } = usePlants();
+  const { stores: allStores } = usePlants();
+  // only a store's manager can ask for a change to its stock, so only those stores are offered
+  const mine = allStores.filter((s) => s.active && s.canChangeStock);
+  const storeOptions = mine.map((s) => ({ value: s.id, label: s.name, hint: s.plantName }));
+  const [uploading, setUploading] = useState(false);
   const dels = useQuery({ queryKey: ['deliverables', f.projectId], queryFn: () => api.get(`/projects/${f.projectId}/deliverables`), enabled: open && f.kind === 'wastage' && !!f.projectId });
   const { data, isLoading } = useQuery({ queryKey: ['adjustments', page], queryFn: () => api.get('/inventory/adjustments', { page, limit: 25 }), placeholderData: (p) => p });
   const act = useMutation({ mutationFn: ({ id, a }: any) => api.post(`/inventory/adjustments/${id}/${a}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ['adjustments'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
@@ -192,12 +197,15 @@ function AdjustmentsTab() {
   ];
   return (
     <>
-      <div className="mb-4 flex items-center justify-between"><p className="text-sm text-muted">Damage, loss, count corrections and wastage. Nothing moves until it is approved.</p>{can('inventory.adjust') && <Button onClick={() => { setF({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '', storeId: '' }); setOpen(true); }}><Repeat2 />New adjustment</Button>}</div>
+      <div className="mb-4 flex items-center justify-between"><p className="text-sm text-muted">Damage, loss, count corrections and wastage. Nothing moves until it is approved.</p>{can('inventory.adjust', 'inventory.store_manager') && <Button variant="outline" onClick={() => setUploading(true)}><Upload />Upload sheet</Button>}{can('inventory.adjust') && <Button onClick={() => { setF({ kind: 'decrease', itemId: '', label: '', qty: '', reason: '', projectId: '', deliverableId: '', storeId: '' }); setOpen(true); }}><Repeat2 />New adjustment</Button>}</div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={setSel} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: PackageX, title: 'No adjustments' }} /><AdjustmentSheet a={sel && (data?.items.find((x: any) => x.id === sel.id) ?? sel)} onClose={() => setSel(null)} />
+      <StockUploadModal open={uploading} onClose={() => setUploading(false)} endpoint="/inventory/adjustments/import" title="Upload stock adjustments" invalidate={[['adjustments'], ['stock']]} doneText={(r) => `${r.created} adjustment request${r.created === 1 ? '' : 's'} raised`}
+        intro={<li><b className="text-fg">Each row becomes a request</b> for the plant head to approve. Nothing moves until it is approved; an approved increase comes in at the price you gave.</li>}
+        demo={async () => { const items = ((await api.get<any>('/inventory/stock', { limit: 2 })).items ?? []).map((i: any) => i.name); const s = mine[0]?.name ?? 'Main store'; return [['Item', 'Store', 'Increase/Decrease', 'Qty', 'Price', 'Reason'], [items[0] ?? 'Plywood 18mm BWP', s, 'Increase', '10', '2150', 'Count correction'], [items[1] ?? 'Soft-close hinge', s, 'Decrease', '2', '', 'Damaged in handling']]; }} />
       <Modal open={open} onOpenChange={setOpen} title="Stock adjustment" footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button loading={create.isPending} disabled={!f.itemId || !+f.qty || !f.reason.trim() || (f.kind === 'wastage' && !f.deliverableId && false)} onClick={() => create.mutate()}>Submit</Button></>}>
         <div className="space-y-4">
           <Field label="Type"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[{ value: 'decrease', label: 'Decrease (damage / loss / count)' }, { value: 'increase', label: 'Increase (count correction)' }, { value: 'wastage', label: 'Wastage' }]} /></Field>
-          <Field label="Store" hint="The store whose stock is counted or written off"><Select allowEmpty emptyLabel="Main store" placeholder="Main store" value={f.storeId} onChange={(v) => setF({ ...f, storeId: v })} options={storeOptions} /></Field>
+          <Field label="Store" hint="The store whose stock is counted or written off - only its manager (or the Admin) can ask for a change"><Select allowEmpty={mine.length === 1} emptyLabel={mine[0]?.name ?? 'Your store'} placeholder={mine.length ? 'Choose a store' : 'You manage no store'} value={f.storeId} onChange={(v) => setF({ ...f, storeId: v })} options={storeOptions} /></Field>
           <Field label="Item"><ItemPicker value={f.itemId} selectedLabel={f.label} onChange={(id, it) => setF({ ...f, itemId: id, label: it?.name ?? '' })} /></Field>
           {f.kind === 'wastage' && <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox clearable value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} placeholder="Optional" /></Field><Field label="Deliverable" hint="Wasted from material already issued to it"><Combobox clearable disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>}
           <div className="grid gap-4 sm:grid-cols-2"><Field label="Quantity"><Input type="number" min="0" step="any" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>{f.kind === 'increase' && <p className="self-end pb-2 text-xs text-muted">Added at the current average cost.</p>}</div>

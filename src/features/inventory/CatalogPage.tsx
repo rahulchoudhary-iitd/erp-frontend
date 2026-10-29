@@ -13,7 +13,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus'
 import { EmptyState, PageHeader } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { downloadCsv, ignoredColumns, readTable, toObjects } from '@/lib/csv';
+import OpeningBalances, { openingLines, type OpeningInput } from '@/components/OpeningBalances';
+import { downloadCsv, ignoredColumns, readTable, storeColumns, toCatalogRows } from '@/lib/csv';
+import { usePlants } from '@/lib/queries';
 import { money, num } from '@/lib/format';
 import { useToast } from '@/lib/toast';
 import { useDebounced } from '@/lib/hooks';
@@ -24,26 +26,26 @@ function ItemModal({ item, tree, onClose }: { item: any | null; tree: any[]; onC
   const toast = useToast();
   const qc = useQueryClient();
   const isNew = item?.id === undefined;
-  const [f, setF] = useState<any>(() => ({ categoryId: item?.categoryId ?? '', name: item?.name ?? '', sku: item?.sku ?? '', unit: item?.unit ?? '', reorderLevel: item?.reorderLevel ?? '', openingQty: '', openingUnitCost: '', description: item?.description ?? '' }));
+  const [f, setF] = useState<any>(() => ({ categoryId: item?.categoryId ?? '', name: item?.name ?? '', sku: item?.sku ?? '', unit: item?.unit ?? '', reorderLevel: item?.reorderLevel ?? '', description: item?.description ?? '' }));
   const cats = tree.flatMap((g) => g.categories.map((c: any) => ({ value: c.id, label: c.name, hint: g.name })));
+  const { stores } = usePlants(isNew);
+  const [opening, setOpening] = useState<OpeningInput>({});
+  const ob = openingLines(opening);
   const m = useMutation({
     mutationFn: () => isNew
-      ? api.post('/inventory/items', { categoryId: f.categoryId, name: f.name, sku: f.sku || undefined, unit: f.unit, description: f.description || undefined, reorderLevel: f.reorderLevel === '' ? undefined : +f.reorderLevel, openingQty: f.openingQty === '' ? undefined : +f.openingQty, openingUnitCost: f.openingUnitCost === '' ? undefined : +f.openingUnitCost })
+      ? api.post('/inventory/items', { categoryId: f.categoryId, name: f.name, sku: f.sku || undefined, unit: f.unit, description: f.description || undefined, reorderLevel: f.reorderLevel === '' ? undefined : +f.reorderLevel, openings: ob.lines.length ? ob.lines.map((l) => ({ locationId: l.storeId, qty: l.qty, unitCost: l.cost })) : undefined })
       : api.patch(`/inventory/items/${item.id}`, { categoryId: f.categoryId, name: f.name, sku: f.sku, unit: f.unit, description: f.description, reorderLevel: f.reorderLevel === '' ? null : +f.reorderLevel }),
     onSuccess: () => { toast.success('Saved'); qc.invalidateQueries({ queryKey: ['stock'] }); qc.invalidateQueries({ queryKey: ['item-search'] }); onClose(); }, onError: (e) => toast.error(e),
   });
   return (
-    <Modal open={!!item} onOpenChange={(o) => !o && onClose()} title={isNew ? 'New item' : 'Edit item'} size="lg" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.name || !f.unit || !f.categoryId} onClick={() => m.mutate()}>Save</Button></>}>
+    <Modal open={!!item} onOpenChange={(o) => !o && onClose()} title={isNew ? 'New item' : 'Edit item'} size="lg" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.name || !f.unit || !f.categoryId || ob.invalid} onClick={() => m.mutate()}>Save</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" required className="sm:col-span-2"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Category" required><Combobox value={f.categoryId} onChange={(v) => setF({ ...f, categoryId: v })} options={cats} placeholder="Choose category" /></Field>
         <Field label="Unit" required hint="e.g. pcs, kg, m"><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} /></Field>
         <Field label="SKU"><Input value={f.sku} onChange={(e) => setF({ ...f, sku: e.target.value })} /></Field>
         <Field label="Reorder level" hint="Flag as low below this quantity"><Input type="number" min="0" step="any" value={f.reorderLevel} onChange={(e) => setF({ ...f, reorderLevel: e.target.value })} /></Field>
-        {isNew && <>
-          <Field label="Opening quantity"><Input type="number" min="0" step="any" value={f.openingQty} onChange={(e) => setF({ ...f, openingQty: e.target.value })} /></Field>
-          <Field label="Opening unit cost"><Input type="number" min="0" step="any" value={f.openingUnitCost} onChange={(e) => setF({ ...f, openingUnitCost: e.target.value })} /></Field>
-        </>}
+        {isNew && <OpeningBalances stores={stores.filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, hint: s.plantName }))} value={opening} onChange={setOpening} />}
         <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
       </div>
     </Modal>
@@ -134,16 +136,21 @@ function BomsTab() {
 
 // ----------------------------------------------------------------------------- import
 const ALIASES = { group: ['group', 'item group'], category: ['category'], name: ['name', 'item', 'item name'], unit: ['unit', 'uom'], sku: ['sku', 'code'], reorderLevel: ['reorder level', 'reorder', 'min stock'], openingQty: ['qty', 'quantity', 'opening qty', 'opening quantity'], unitCost: ['unit cost', 'cost', 'rate', 'price'], location: ['store', 'location', 'store name'] };
-const DEMO = [
-  ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', 'Qty', 'Unit cost', 'Store'],
-  ['Wood', 'Plywood', 'Plywood 18mm BWP', 'sheet', 'PLY-18', '20', '120', '2150', 'Main store'],
-  ['Wood', 'Plywood', 'Plywood 12mm BWP', 'sheet', 'PLY-12', '20', '80', '1650', 'Main store'],
-  ['Wood', 'Laminates', 'Laminate 1mm Walnut', 'sheet', 'LAM-WAL', '30', '200', '980', 'Main store'],
-  ['Hardware', 'Hinges', 'Soft-close hinge', 'pcs', 'HNG-SC', '100', '500', '85', 'Main store'],
-  ['Hardware', 'Screws', 'Screw 1.5 inch', 'box', 'SCR-15', '10', '40', '120', 'Main store'],
-  ['Finishing', 'Adhesives', 'Wood adhesive 5L', 'can', '', '5', '', '', ''],
-];
-const downloadDemo = () => downloadCsv('furniture-catalog-demo.csv', DEMO);
+/** A sample sheet built from the company's own stores: one Qty / Unit cost pair per store, filled for some rows and left empty for others. */
+function buildDemo(storeNames: string[]) {
+  const stores = storeNames.length ? storeNames : ['Main store'];
+  const head = ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', ...stores.flatMap((s) => [`Qty (${s})`, `Unit cost (${s})`])];
+  // [group, category, name, unit, sku, reorder, [qty, cost] for each store; blank where that store holds none]
+  const items: Array<[string, string, string, string, string, string, Array<[string, string]>]> = [
+    ['Wood', 'Plywood', 'Plywood 18mm BWP', 'sheet', 'PLY-18', '20', [['120', '2150'], ['40', '2150'], ['25', '2200']]],
+    ['Wood', 'Plywood', 'Plywood 12mm BWP', 'sheet', 'PLY-12', '20', [['80', '1650'], ['', ''], ['10', '1700']]],
+    ['Wood', 'Laminates', 'Laminate 1mm Walnut', 'sheet', 'LAM-WAL', '30', [['200', '980'], ['60', '980'], ['', '']]],
+    ['Hardware', 'Hinges', 'Soft-close hinge', 'pcs', 'HNG-SC', '100', [['500', '85'], ['', ''], ['150', '88']]],
+    ['Hardware', 'Screws', 'Screw 1.5 inch', 'box', 'SCR-15', '10', [['40', '120'], ['', ''], ['', '']]],
+    ['Finishing', 'Adhesives', 'Wood adhesive 5L', 'can', '', '5', [['', ''], ['', ''], ['', '']]],
+  ];
+  return [head, ...items.map(([g, c, n, u, sku, re, q]) => [g, c, n, u, sku, re, ...stores.flatMap((_, i) => q[i % q.length] ?? ['', ''])])];
+}
 
 /**
  * Catalog import in two steps: the sheet is checked on the server and shown as a preview (nothing saved), and only a
@@ -158,6 +165,8 @@ function ImportTab() {
   const [plan, setPlan] = useState<any | null>(null);
   const [ignored, setIgnored] = useState<string[]>([]);
   const [onlyProblems, setOnlyProblems] = useState(false);
+  const { stores: allStores } = usePlants();
+  const storeNames = allStores.filter((x) => x.active).map((x) => x.name as string);
   const check = useMutation({
     mutationFn: ({ rows: r, skipped }: { rows: any[]; skipped: string[] }) => api.post('/inventory/import', { rows: r, preview: true, ignoredColumns: skipped }),
     onSuccess: (p: any) => { setPlan(p); setOnlyProblems(!p.ok); },
@@ -180,11 +189,12 @@ function ImportTab() {
     setPlan(null);
     try {
       const table = await readTable(f);
-      const skipped = ignoredColumns(table, ALIASES);
+      const cols = storeColumns(table, ['qty', 'quantity', 'opening qty', 'opening quantity'], ['unit cost', 'cost', 'rate', 'price']);
+      const skipped = ignoredColumns(table, ALIASES, cols);
       setIgnored(skipped);
-      const objs = toObjects(table, ALIASES).filter((r) => Object.values(r).some((v) => String(v ?? '').trim()));
+      const objs = toCatalogRows(table, ALIASES, cols).filter((r) => Object.values(r).some((v) => String(v ?? '').trim()));
       if (!objs.length) return toast.warn('No rows found in that file', 'The first row must be the header, with at least Group, Category, Name and Unit columns.');
-      const parsed = objs.map((r) => ({ ...r, reorderLevel: toNum(r.reorderLevel), openingQty: toNum(r.openingQty), unitCost: toNum(r.unitCost) }));
+      const parsed = objs.map((r) => ({ ...r, reorderLevel: toNum(r.reorderLevel), openingQty: toNum(r.openingQty), unitCost: toNum(r.unitCost), stores: r.stores.map((x) => ({ store: x.store, qty: toNum(x.qty), unitCost: toNum(x.cost) })) }));
       setRows(parsed);
       setFile(f.name);
       check.mutate({ rows: parsed, skipped });
@@ -195,12 +205,22 @@ function ImportTab() {
   return (
     <Card className="p-6">
       <p className="font-semibold">Import items from a spreadsheet</p>
-      <p className="mt-1 text-sm text-muted">Columns: Group, Category, Name, Unit (required) · SKU, Reorder level, Qty, Unit cost, Store (optional; blank = the main store). You see a preview first; the sheet is imported only when every row is correct - all rows or none. Each item is registered once: items already in the catalog cannot be imported again (change their stock with a stock adjustment), and the store must match an existing one.</p>
+      <div className="mt-3 rounded-xl border bg-surface-2/40 p-4 text-sm">
+        <p className="font-medium">How to fill the sheet</p>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-muted">
+          <li><b className="text-fg">Required columns:</b> Group, Category, Name, Unit. <b className="text-fg">Optional:</b> SKU, Reorder level.</li>
+          <li><b className="text-fg">Opening stock, store by store:</b> add two columns for every store that holds stock, named after the store - <code className="rounded bg-surface px-1">Qty (Store name)</code> and <code className="rounded bg-surface px-1">Unit cost (Store name)</code>. Leave them empty for a store that holds none.{storeNames.length > 0 && <> Your stores: {storeNames.map((n) => <code key={n} className="mr-1 rounded bg-surface px-1">{n}</code>)}</>}</li>
+          <li>A quantity needs its unit cost, and a cost needs its quantity. Store names must match the stores above.</li>
+          <li>Each item is registered once. Items already in the catalog, repeated names and reused SKUs are rejected; change existing stock with a stock adjustment.</li>
+          <li>Older sheets with single <code className="rounded bg-surface px-1">Qty</code>, <code className="rounded bg-surface px-1">Unit cost</code> and <code className="rounded bg-surface px-1">Store</code> columns still work (one store per item).</li>
+          <li><b className="text-fg">Nothing is imported unless every row is correct.</b> You see a preview first, with each problem listed against its row. Columns with data that are not recognised also stop the import.</li>
+        </ul>
+      </div>
       {/* reset the input so choosing the same (corrected) file again still fires onChange */}
       <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button variant="outline" loading={check.isPending} onClick={() => ref.current?.click()}><Upload />{plan ? 'Choose another file' : 'Choose file'}</Button>
-        <Button variant="ghost" onClick={downloadDemo}><Download />Download demo file</Button>
+        <Button variant="ghost" onClick={() => downloadCsv('furniture-catalog-demo.csv', buildDemo(storeNames))}><Download />Download demo file</Button>
         {plan && <Button className="ml-auto" disabled={!plan.ok} loading={save.isPending} onClick={() => save.mutate()}>Import all {sm.rows} row{sm.rows === 1 ? '' : 's'}</Button>}
       </div>
       {plan && (
@@ -217,9 +237,9 @@ function ImportTab() {
               { header: 'Item', accessorKey: 'name', cell: ({ row: { original: r } }: any) => <div className="min-w-[14rem]"><p className="font-medium">{r.name || <span className="text-bad">(no name)</span>}</p><p className="text-xs text-muted">{r.group}{r.newGroup && <Badge tone="info" className="ml-1">new</Badge>} › {r.category}{r.newCategory && <Badge tone="info" className="ml-1">new</Badge>}{r.sku ? ` · ${r.sku}` : ''}</p></div> },
               { header: 'Unit', accessorKey: 'unit' },
               { header: 'Qty', accessorKey: 'openingQty', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular">{getValue() ? num(getValue()) : '—'}</span> },
-              { header: 'Unit cost', accessorKey: 'unitCost', meta: { className: 'text-right' }, cell: ({ row: { original: r } }: any) => <span className="tabular">{r.openingQty ? money(r.unitCost) : '—'}</span> },
+              { header: 'Avg unit cost', accessorKey: 'unitCost', meta: { className: 'text-right' }, cell: ({ row: { original: r } }: any) => <span className="tabular">{r.openingQty ? money(r.unitCost) : '—'}</span> },
               { header: 'Value', accessorKey: 'value', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular">{getValue() ? money(getValue()) : '—'}</span> },
-              { header: 'Store', accessorKey: 'store', cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
+              { header: 'Stores', accessorKey: 'store', cell: ({ row: { original: r } }: any) => r.openings?.length ? <ul className="min-w-[12rem] space-y-0.5 text-xs text-muted">{r.openings.map((x: any) => <li key={x.storeId}><span className="font-medium text-fg">{x.store}</span>: {num(x.qty)} × {money(x.unitCost)}</li>)}</ul> : <span className="text-muted">—</span> },
               { header: 'Check', id: 'check', enableSorting: false, cell: ({ row: { original: r } }: any) => r.errors.length ? <ul className="min-w-[16rem] list-disc pl-4 text-xs text-bad">{r.errors.map((x: string) => <li key={x}>{x}</li>)}</ul> : <Badge tone="ok">OK</Badge> },
             ] as any} />
         </div>

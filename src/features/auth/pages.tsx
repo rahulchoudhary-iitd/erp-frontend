@@ -29,12 +29,9 @@ export function LoginPage() {
   const f = useForm({ resolver: zodResolver(z.object({ email: z.string().email('Enter a valid e-mail'), password: z.string().min(1, 'Enter your password') })), defaultValues: { email: '', password: '' } });
   if (me) return <Navigate to={loc.state?.from ?? '/'} replace />;
   return (
-    <AuthLayout title="Welcome back" subtitle="Sign in to your workspace" footer={
-      <div className="space-y-4">
-        {setup.data?.needsSetup && <p>First time here? <Link to="/setup" className="font-medium text-brand hover:underline">Set up the platform</Link></p>}
-        <p className="border-t pt-4 text-xs">Explore <a href="https://clearnotion.live/" target="_blank" rel="noopener" className="font-medium text-brand underline underline-offset-4 hover:text-brand-strong">ClearNotion</a></p>
-      </div>
-    }>
+    <AuthLayout title="Welcome back" subtitle="Sign in to your workspace"
+      brandFooter={<p>Explore <a href="https://clearnotion.live/" target="_blank" rel="noopener" className="font-medium underline underline-offset-4 hover:opacity-80">ClearNotion</a></p>}
+      footer={setup.data?.needsSetup ? <>First time here? <Link to="/setup" className="font-medium text-brand hover:underline">Set up the platform</Link></> : undefined}>
       <form className="space-y-4" onSubmit={f.handleSubmit(async (v) => { try { await login(v.email, v.password); nav(loc.state?.from ?? '/', { replace: true }); } catch (e) { toast.error(e); } })}>
         <Field label="E-mail" error={f.formState.errors.email?.message}><Input type="email" autoComplete="username" autoFocus leading={<Mail />} placeholder="you@company.com" {...f.register('email')} /></Field>
         <Field label="Password" error={f.formState.errors.password?.message}><PasswordInput autoComplete="current-password" placeholder="••••••••" {...f.register('password')} /></Field>

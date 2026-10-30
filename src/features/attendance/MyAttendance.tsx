@@ -128,11 +128,15 @@ export default function MyAttendance() {
   const lead = (getDay(first) + 6) % 7; // Monday-first
   const cells: Array<any | null> = [...Array(lead).fill(null), ...(data?.days ?? [])];
   const today = toYmd(new Date());
+  const todayAttendance = data?.days.find((d: any) => d.date === today);
 
   return (
     <>
       <PageHeader title={isMe ? 'My attendance' : data?.user?.name ?? 'Attendance'} description={data ? `${data.shift?.name ?? ''} · times in ${data.timezone}` : undefined}
         actions={<>{canOthers && <div className="w-56"><Combobox clearable value={isMe ? '' : userId} onChange={(v) => setParams({ user: v || me!.user.id })} options={options} placeholder="View someone else…" /></div>}<MonthNav year={year} month={month} onChange={(y, m) => setParams({ year: String(y), month: String(m) })} /></>} />
+      {isMe && todayAttendance && can('attendance.checkin') && (
+        <div className="mb-6"><CheckInCard summary={{ status: todayAttendance.status, in: todayAttendance.firstIn, out: todayAttendance.lastOut, summary: s }} /></div>
+      )}
       <div className="grid gap-6 xl:grid-cols-[1fr_20rem]">
         <div className="space-y-6">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -167,7 +171,6 @@ export default function MyAttendance() {
           </Card>
         </div>
         <div className="space-y-6">
-          {isMe && data && can('attendance.checkin') && (() => { const t = data.days.find((d: any) => d.date === today); return t ? <CheckInCard summary={{ status: t.status, in: t.firstIn, out: t.lastOut, summary: s }} /> : null; })()}
           {data && (
             <Card><CardHeader title="Month summary" /><CardBody className="space-y-2.5 text-sm">
               {[['Working days', s.workingDays], ['Present', s.presentDays], ['Absent (deducted)', s.absentDays], ['Paid leave', s.paidLeaveDays], ['Unpaid leave', s.unpaidLeaveDays], ['Holidays', s.holidays], ['Weekly offs', s.weeklyOffs], ['Late days', s.lateDays], ['Missing punches', s.missingPunchDays]].map(([k, v]) => <div key={k as string} className="flex justify-between"><span className="text-muted">{k}</span><span className="tabular font-medium">{v}</span></div>)}

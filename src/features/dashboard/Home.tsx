@@ -71,7 +71,7 @@ function Hero({ me, d, can, attentionCount }: { me: any; d: any; can: (...p: str
   const att = d.myAttendance;
   const here = att?.in && !att?.out;
   const actions = [
-    can('attendance.self') && { to: '/attendance', icon: Clock, label: here ? 'Check out' : 'Check in' },
+    can('attendance.self') && { to: '/attendance', icon: Clock, label: 'My attendance' },
     can('leave.self') && { to: '/leave', icon: Plane, label: 'Request leave' },
     can('inventory.request') && { to: '/inventory/requests?new=1', icon: Package, label: 'Request material' },
     can('time.self') && { to: '/time', icon: Timer, label: d.timer ? 'Timer running' : 'Start timer' },
@@ -142,6 +142,8 @@ export function Home() {
 
   return (
     <div className="space-y-6">
+      {att && can('attendance.self') && <CheckInCard summary={att} />}
+      {isLoading && can('attendance.self') && <Skeleton className="h-44 rounded-xl" />}
       <Hero me={me} d={d} can={can} attentionCount={attention.reduce((a: number, x: any) => a + x.n, 0)} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -187,7 +189,6 @@ export function Home() {
           )}
         </div>
         <div className="space-y-6">
-          {att && can('attendance.self') && <CheckInCard summary={att} />}
           {d.timer && (
             <Card className="p-4"><Link to="/time" className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-ok-soft text-ok"><Timer className="h-5 w-5" /></span><span className="min-w-0"><span className="block text-xs font-medium uppercase tracking-wide text-muted">Timer running</span><span className="block truncate text-sm font-semibold">{d.timer.title}</span></span></Link></Card>
           )}

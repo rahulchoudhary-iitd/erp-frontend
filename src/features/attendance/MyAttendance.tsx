@@ -173,7 +173,7 @@ export default function MyAttendance() {
         <div className="space-y-6">
           {data && (
             <Card><CardHeader title="Month summary" /><CardBody className="space-y-2.5 text-sm">
-              {[['Working days', s.workingDays], ['Present', s.presentDays], ['Absent (deducted)', s.absentDays], ['Paid leave', s.paidLeaveDays], ['Unpaid leave', s.unpaidLeaveDays], ['Holidays', s.holidays], ['Weekly offs', s.weeklyOffs], ['Late days', s.lateDays], ['Missing punches', s.missingPunchDays]].map(([k, v]) => <div key={k as string} className="flex justify-between"><span className="text-muted">{k}</span><span className="tabular font-medium">{v}</span></div>)}
+              {[['Working days', s.workingDays], ['Present', s.presentDays], ['Absent (deducted)', s.absentDays], ['Paid leave', s.paidLeaveDays], ['Unpaid leave', s.unpaidLeaveDays], ['Holidays', s.holidays], ['Weekly offs', s.weeklyOffs], ['Late days', s.lateDays], ['Missing punches', s.missingPunchDays], ...(s.extraHours ? [['Extra hours (approved)', `${s.extraHours}h = ${s.extraDays} days`]] : [])].map(([k, v]) => <div key={k as string} className="flex justify-between"><span className="text-muted">{k}</span><span className="tabular font-medium">{v}</span></div>)}
               <div className="mt-1 flex justify-between border-t pt-3 font-semibold"><span>Payable days</span><span className="tabular">{s.payableDays}</span></div>
             </CardBody></Card>
           )}

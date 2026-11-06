@@ -16,6 +16,7 @@ import { useAuth } from '@/lib/auth';
 import { fmtDate, fmtDateTime, hm12 } from '@/lib/format';
 import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
+import { ExtraHours } from './ExtraHours';
 
 function Decide({ req, canDecide, onClose }: { req: any | null; canDecide: boolean; onClose: () => void }) {
   const toast = useToast();
@@ -89,11 +90,13 @@ export default function RegularisationPage() {
   const approver = can('attendance.approve');
   return (
     <>
-      <PageHeader title="Regularisation" description="Forgot to punch, or the device was down? Ask for the day to be corrected." />
+      <PageHeader title="Regularisation" description="Forgot to punch, or the device was down? Ask for the day to be corrected. Worked outside your shift? Log extra hours." />
       <Tabs defaultValue={approver ? 'approvals' : 'mine'}>
-        <TabsList>{approver && <TabsTrigger value="approvals">To approve</TabsTrigger>}<TabsTrigger value="mine">My requests</TabsTrigger>{can('attendance.view_all') && <TabsTrigger value="all">Everyone</TabsTrigger>}</TabsList>
+        <TabsList>{approver && <TabsTrigger value="approvals">To approve</TabsTrigger>}<TabsTrigger value="mine">My requests</TabsTrigger>{approver && <TabsTrigger value="xapprovals">Extra hours to approve</TabsTrigger>}<TabsTrigger value="xmine">My extra hours</TabsTrigger>{can('attendance.view_all') && <TabsTrigger value="all">Everyone</TabsTrigger>}</TabsList>
         {approver && <TabsContent value="approvals"><List scope="approvals" /></TabsContent>}
         <TabsContent value="mine"><List scope="mine" /></TabsContent>
+        {approver && <TabsContent value="xapprovals"><ExtraHours scope="approvals" /></TabsContent>}
+        <TabsContent value="xmine"><ExtraHours scope="mine" canLog={can('attendance.self')} /></TabsContent>
         {can('attendance.view_all') && <TabsContent value="all"><List scope="all" /></TabsContent>}
       </Tabs>
     </>

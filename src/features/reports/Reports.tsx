@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -59,12 +59,32 @@ function ProjectCost() {
   );
 }
 
-function DeliverableCost({ id }: { id: string }) {
-  const { data, isLoading } = useQuery({ queryKey: ['deliverable-cost', id], queryFn: () => api.get(`/reports/deliverables/${id}/cost`) });
-  if (isLoading || !data) return <Skeleton className="h-64" />;
+function DeliverableCost() {
+  const { options: projects } = useProjects();
+  const [sp, setSp] = useSearchParams();
+  const id = sp.get('deliverable') ?? '';
+  const [project, setProject] = useState(sp.get('project') ?? '');
+  // opened from a deliverable: take its project so the pickers show where we are
+  const one = useQuery({ queryKey: ['deliverable-cost', id], queryFn: () => api.get(`/reports/deliverables/${id}/cost`), enabled: !!id });
+  // opened from a deliverable (link carries only its id): find its project for the pickers
+  const owner = useQuery({ queryKey: ['deliverable-project', id], queryFn: () => api.get<any>(`/deliverables/${id}`), enabled: !!id && !project });
+  useEffect(() => { if (!project && owner.data?.project?.id) setProject(owner.data.project.id); }, [project, owner.data]);
+  const list = useQuery({ queryKey: ['deliverables', project], queryFn: () => api.get(`/projects/${project}/deliverables`), enabled: !!project });
+  const options = (list.data?.deliverables ?? []).map((x: any) => ({ value: x.id, label: x.name, hint: lineLabel(x.kind ?? 'studio') }));
+  const data = one.data;
+  const isLoading = !!id && one.isLoading;
+  const pick = (
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="w-full max-w-xs"><Combobox value={project} onChange={(v) => { setProject(v); setSp({ tab: 'deliverable' }); }} options={projects} placeholder="Choose a project" /></div>
+      <div className="w-full max-w-sm"><Combobox value={id} onChange={(v) => setSp({ tab: 'deliverable', deliverable: v, ...(project ? { project } : {}) })} options={options} placeholder={project ? 'Choose a deliverable' : 'Choose a project first'} disabled={!project} /></div>
+    </div>
+  );
+  if (!id) return <div className="space-y-5">{pick}<EmptyState title="Pick a deliverable" description="See its material and labour cost, item by item and stage by stage." /></div>;
+  if (isLoading || !data) return <div className="space-y-5">{pick}<Skeleton className="h-64" /></div>;
   const d = data.deliverable;
   return (
     <div className="space-y-5">
+      {pick}
       <div className="grid gap-4 sm:grid-cols-3"><Stat label="Material" value={money(d.materialCost)} /><Stat label="Labour" value={money(d.laborCost)} /><Stat label="Total" value={money(d.totalCost)} /></div>
       <p className="text-sm font-semibold">{d.name} — materials</p>
       <TableView data={{ columns: ['Item', 'Issued', 'Returned', 'Wasted', 'Net value'], rows: data.materials.map((m: any) => [m.name, `${num(m.issuedQty)} ${m.unit}`, `${num(m.returnedQty)} ${m.unit}`, `${num(m.wastedQty)} ${m.unit}`, m.netValue]) }} />
@@ -125,9 +145,9 @@ export default function ReportsPage() {
     <>
       <PageHeader title="Reports" description="Where the money went, what is owed and what is on the shelf." />
       <Tabs value={tab} onValueChange={(t) => setSp({ tab: t })}>
-        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger>{deliverable && <TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>}{furniture && <><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
+        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger><TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>{furniture && <><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
         <TabsContent value="project"><ProjectCost /></TabsContent>
-        {deliverable && <TabsContent value="deliverable"><DeliverableCost id={deliverable} /></TabsContent>}
+        <TabsContent value="deliverable"><DeliverableCost /></TabsContent>
         {furniture && <>
           <TabsContent value="purchases"><RangeReport path="purchases" name="Purchases" /></TabsContent>
           <TabsContent value="valuation"><Valuation /></TabsContent>

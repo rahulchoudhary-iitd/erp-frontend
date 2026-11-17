@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
+import { ChevronRight, Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts';
+import { StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
@@ -13,6 +14,8 @@ import { api } from '@/lib/api';
 import { fmtDate, money, num, toYmd } from '@/lib/format';
 import { lineLabel, useLines } from '@/lib/lines';
 import { useProjects } from '@/lib/queries';
+import { downloadCsv } from '@/lib/csv';
+import { cn } from '@/lib/cn';
 import { useToast } from '@/lib/toast';
 import { useSearchParams } from 'react-router-dom';
 
@@ -30,6 +33,55 @@ function TableView({ data, loading }: { data?: { columns: string[]; rows: any[][
   );
 }
 
+/** Inventory items of one deliverable (or of the whole project): what was issued, sent back and wasted, and what it cost. */
+function MaterialsTable({ items, total, showUsedIn }: { items: any[]; total?: number; showUsedIn?: boolean }) {
+  if (!items.length) return <p className="px-4 py-4 text-sm text-muted">No inventory items issued yet.</p>;
+  const sum = total ?? items.reduce((a, m) => a + m.netValue, 0);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr>
+          <th className="px-4 py-2.5">Item</th>{showUsedIn && <th className="px-4 py-2.5">Used in</th>}
+          {['Issued', 'Returned', 'Wasted', 'Net qty', 'Net cost', 'Share'].map((h) => <th key={h} className="px-4 py-2.5 text-right">{h}</th>)}
+        </tr></thead>
+        <tbody className="divide-y">{items.map((m) => (
+          <tr key={m.itemId}>
+            <td className="px-4 py-2.5"><p className="font-medium">{m.name}</p><p className="text-xs text-muted">{[m.category, m.sku].filter(Boolean).join(' · ')}</p></td>
+            {showUsedIn && <td className="max-w-[14rem] px-4 py-2.5 text-xs text-muted">{m.usedIn.length > 3 ? `${m.usedIn.slice(0, 3).join(', ')} +${m.usedIn.length - 3}` : m.usedIn.join(', ')}</td>}
+            <td className="px-4 py-2.5 text-right tabular">{num(m.issuedQty)} <span className="text-xs text-muted">{m.unit}</span></td>
+            <td className="px-4 py-2.5 text-right tabular text-muted">{m.returnedQty ? num(m.returnedQty) : '—'}</td>
+            <td className={cn('px-4 py-2.5 text-right tabular', m.wastedQty ? 'text-bad' : 'text-muted')}>{m.wastedQty ? `${num(m.wastedQty)} (${money(m.wastedValue)})` : '—'}</td>
+            <td className="px-4 py-2.5 text-right tabular font-medium">{num(m.netQty)} <span className="text-xs font-normal text-muted">{m.unit}</span></td>
+            <td className="px-4 py-2.5 text-right tabular font-medium">{money(m.netValue)}</td>
+            <td className="px-4 py-2.5 text-right tabular text-muted">{sum > 0 ? `${Math.round((m.netValue / sum) * 100)}%` : '—'}</td>
+          </tr>
+        ))}</tbody>
+        <tfoot className="border-t font-semibold"><tr><td className="px-4 py-3" colSpan={showUsedIn ? 5 : 4}>{items.length} item{items.length === 1 ? '' : 's'}</td><td className="px-4 py-3 text-right tabular" /><td className="px-4 py-3 text-right tabular">{money(items.reduce((a, m) => a + m.netValue, 0))}</td><td /></tr></tfoot>
+      </table>
+    </div>
+  );
+}
+
+function DeliverableCostRow({ d, open, onToggle, maxCost, showLine }: { d: any; open: boolean; onToggle: () => void; maxCost: number; showLine: boolean }) {
+  const labourPct = d.totalCost ? Math.round((d.laborCost / d.totalCost) * 100) : 0;
+  return (
+    <div>
+      <button onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-2/60">
+        <ChevronRight className={cn('h-4 w-4 shrink-0 text-muted transition-transform', open && 'rotate-90')} />
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-2 font-medium">{d.name}{showLine && <span className="text-xs font-normal text-muted">{lineLabel(d.kind)}</span>}<StatusBadge status={d.status} /></p>
+          <div className="mt-1.5 h-1.5 max-w-md overflow-hidden rounded-full bg-surface-2"><div className="flex h-full" style={{ width: `${maxCost ? Math.max(2, (d.totalCost / maxCost) * 100) : 0}%` }}><div className="bg-brand" style={{ width: `${100 - labourPct}%` }} /><div className="bg-info" style={{ width: `${labourPct}%` }} /></div></div>
+        </div>
+        <div className="hidden w-28 text-right text-xs text-muted sm:block"><p>Material</p><p className="tabular text-sm font-medium text-fg">{money(d.materialCost)}</p></div>
+        <div className="hidden w-28 text-right text-xs text-muted sm:block"><p>Labour</p><p className="tabular text-sm font-medium text-fg">{money(d.laborCost)}</p></div>
+        <div className="w-28 text-right text-xs text-muted"><p>Total</p><p className="tabular text-sm font-semibold text-fg">{money(d.totalCost)}</p></div>
+        <div className="hidden w-16 text-right text-xs text-muted md:block"><p>Items</p><p className="tabular text-sm font-medium text-fg">{d.materials.length}</p></div>
+      </button>
+      {open && <div className="border-t bg-surface-2/30"><MaterialsTable items={d.materials} total={d.materialCost} /></div>}
+    </div>
+  );
+}
+
 function ProjectCost() {
   const { options } = useProjects();
   const { enabled } = useLines();
@@ -39,6 +91,15 @@ function ProjectCost() {
   const { data, isLoading } = useQuery({ queryKey: ['project-cost', pid, line], queryFn: () => api.get(`/reports/projects/${pid}/cost`, { line: line || undefined }), enabled: !!pid });
   const chart = (data?.deliverables ?? []).map((d: any) => ({ name: d.name.length > 14 ? `${d.name.slice(0, 13)}…` : d.name, Material: d.materialCost, Labour: d.laborCost }));
   const showLine = (data?.lines?.length ?? 0) > 1;
+  const [openIds, setOpenIds] = useState<string[]>([]);
+  const flip = (id: string) => setOpenIds((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
+  const ds: any[] = data?.deliverables ?? [];
+  const maxCost = Math.max(0, ...ds.map((d) => d.totalCost));
+  const items: any[] = data?.items ?? [];
+  const wasted = items.reduce((a, m) => a + m.wastedValue, 0);
+  const topItem = items[0];
+  const topDeliverable = [...ds].sort((a, b) => b.totalCost - a.totalCost)[0];
+  const exportItems = () => downloadCsv(`project-material-by-deliverable.csv`, [['Deliverable', 'Item', 'Category', 'SKU', 'Unit', 'Issued', 'Returned', 'Wasted', 'Wasted value', 'Net qty', 'Net cost'], ...ds.flatMap((d) => d.materials.map((m: any) => [d.name, m.name, m.category ?? '', m.sku ?? '', m.unit ?? '', m.issuedQty, m.returnedQty, m.wastedQty, m.wastedValue, m.netQty, m.netValue].map(String))), ...(data?.siteMaterials ?? []).map((m: any) => ['On site (no deliverable)', m.name, m.category ?? '', m.sku ?? '', m.unit ?? '', m.issuedQty, m.returnedQty, m.wastedQty, m.wastedValue, m.netQty, m.netValue].map(String))]);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -52,7 +113,32 @@ function ProjectCost() {
           {data.lines.some((l: any) => l.key === 'execution') && <p className="text-xs text-muted">Execution cost is the real cost booked on the site: material received there and work done on work orders.</p>}
           {!!chart.length && <Card className="p-5"><p className="mb-3 text-sm font-semibold">Cost by deliverable</p>
             <div className="h-64"><ResponsiveContainer><BarChart data={chart}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--border))" /><XAxis dataKey="name" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} /><YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={(v) => money(v, { compact: true })} width={56} /><RTooltip formatter={(v) => money(Number(v))} cursor={{ fill: 'rgb(var(--surface-2))' }} /><Bar dataKey="Material" stackId="a" fill="rgb(var(--brand))" radius={[0, 0, 0, 0]} /><Bar dataKey="Labour" stackId="a" fill="rgb(var(--info))" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></Card>}
-          {!!data.deliverables.length && <TableView data={{ columns: ['Deliverable', ...(showLine ? ['Line'] : []), 'Status', 'Material cost', 'Labour cost', 'Total cost'], rows: data.deliverables.map((d: any) => [d.name, ...(showLine ? [lineLabel(d.kind)] : []), d.status, d.materialCost, d.laborCost, d.totalCost]) }} />}
+          {!!ds.length && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Stat label="Inventory items used" value={String(items.length)} hint={`across ${ds.filter((d) => d.materials.length).length} of ${ds.length} deliverables`} />
+                <Stat label="Costliest deliverable" value={topDeliverable ? money(topDeliverable.totalCost, { compact: true }) : '—'} hint={topDeliverable?.name} />
+                <Stat label="Biggest material" value={topItem ? money(topItem.netValue, { compact: true }) : '—'} hint={topItem?.name} />
+                <Stat label="Wastage" value={money(wasted, { compact: true })} hint={items.length ? 'recorded on these deliverables' : undefined} tone={wasted > 0 ? 'bad' : 'brand'} />
+              </div>
+              <Card className="overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                  <div><p className="text-sm font-semibold">Deliverables and their inventory items</p><p className="text-xs text-muted">Open a deliverable to see every item issued to it. Bars split material (green) from labour (blue).</p></div>
+                  <div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setOpenIds(openIds.length ? [] : ds.map((d) => d.id))}>{openIds.length ? 'Collapse all' : 'Expand all'}</Button><Button size="sm" variant="outline" onClick={exportItems}><Download />Export items</Button></div>
+                </div>
+                <div className="divide-y">
+                  {ds.map((d) => <DeliverableCostRow key={d.id} d={d} open={openIds.includes(d.id)} onToggle={() => flip(d.id)} maxCost={maxCost} showLine={showLine} />)}
+                  {!!data.siteMaterials?.length && (
+                    <div>
+                      <button onClick={() => flip('site')} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-surface-2/60"><ChevronRight className={cn('h-4 w-4 text-muted transition-transform', openIds.includes('site') && 'rotate-90')} /><div className="flex-1"><p className="font-medium">Used on site</p><p className="text-xs text-muted">Material consumed straight on the project, not tied to a deliverable</p></div><p className="tabular text-sm font-semibold">{money(data.siteMaterials.reduce((a: number, m: any) => a + m.netValue, 0))}</p></button>
+                      {openIds.includes('site') && <div className="border-t bg-surface-2/30"><MaterialsTable items={data.siteMaterials} /></div>}
+                    </div>
+                  )}
+                </div>
+              </Card>
+              {!!items.length && <Card className="overflow-hidden"><div className="border-b px-4 py-3"><p className="text-sm font-semibold">All items across the project</p><p className="text-xs text-muted">The same item added up over every deliverable, biggest cost first.</p></div><MaterialsTable items={items} showUsedIn /></Card>}
+            </>
+          )}
         </>
       )}
     </div>

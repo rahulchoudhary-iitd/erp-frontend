@@ -1,21 +1,37 @@
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Combobox } from '@/components/ui/combobox';
 import { api } from '@/lib/api';
 import { Select } from '@/components/ui/select';
 import { useDebounced } from '@/lib/hooks';
 import { num } from '@/lib/format';
+import { useAuth } from '@/lib/auth';
 import { usePlants } from '@/lib/queries';
+import { ItemModal } from './ItemModal';
 
-/** Item picker with server-side search over the stock endpoint. */
-export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find an item…' }: { value?: string; onChange: (id: string, item?: any) => void; selectedLabel?: string; placeholder?: string }) {
+/**
+ * Item picker with server-side search over the stock endpoint. With `allowCreate`, a search that finds nothing offers to
+ * add the item to the catalog (for those who may) and picks it.
+ */
+export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find an item…', allowCreate }: { value?: string; onChange: (id: string, item?: any) => void; selectedLabel?: string; placeholder?: string; allowCreate?: boolean }) {
+  const { can } = useAuth();
   const [s, setS] = useState('');
+  const [creating, setCreating] = useState(false);
   const dq = useDebounced(s, 250);
   const { data, isFetching } = useQuery({ queryKey: ['item-search', dq], queryFn: () => api.get('/inventory/stock', { q: dq, limit: 30 }), staleTime: 15_000 });
+  const { data: tree } = useQuery({ queryKey: ['inv-tree'], queryFn: () => api.get<any[]>('/inventory/tree'), staleTime: 60_000, enabled: creating });
   const items: any[] = data?.items ?? [];
   const opts = items.map((i) => ({ value: i.id, label: i.name, hint: `${i.qty} ${i.unit}` }));
   if (value && !opts.find((o) => o.value === value) && selectedLabel) opts.unshift({ value, label: selectedLabel, hint: '' });
-  return <Combobox value={value} onChange={(v) => onChange(v, items.find((i) => i.id === v))} options={opts} onSearch={setS} loading={isFetching} placeholder={placeholder} emptyText="No matching items" />;
+  const offer = allowCreate && can('inventory.catalog') && !isFetching && dq.trim() !== '' && s === dq && !items.length;
+  return (
+    <div className="min-w-0">
+      <Combobox value={value} onChange={(v) => onChange(v, items.find((i) => i.id === v))} options={opts} onSearch={setS} loading={isFetching} placeholder={placeholder} emptyText="No matching items" />
+      {offer && <button type="button" className="mt-1 flex items-center gap-1 text-xs text-brand hover:underline" onClick={() => setCreating(true)}><Plus className="h-3 w-3" />Not in the catalog? Create “{dq.trim()}”</button>}
+      {creating && tree && <ItemModal item={{ name: dq.trim() }} tree={tree} withOpening={false} onClose={() => setCreating(false)} onSaved={(it) => { const id = it.id ?? String(it._id); onChange(id, { ...it, id }); }} />}
+    </div>
+  );
 }
 
 export const REQ_STATUS_LABEL: Record<string, string> = { pending: 'Pending', approved: 'Approved', awaiting_purchase: 'Awaiting purchase', partially_provided: 'Partly provided', fully_provided: 'Provided', partially_received: 'Partly received', fully_received: 'Received', closed: 'Closed', cancelled: 'Cancelled', rejected: 'Rejected' };

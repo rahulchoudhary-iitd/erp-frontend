@@ -197,7 +197,9 @@ const chargesIn = (cs: any[] = []): Charge[] => cs.map((c) => ({ type: c.type, a
 const chargesOut = (cs: Charge[]) => cs.filter((c) => +c.amount > 0).map((c) => ({ type: c.type, amount: +c.amount, note: c.note.trim() || undefined }));
 
 /** Delivery, insurance... on a purchase order: spread over its items by value into their received cost. */
-function ChargesEditor({ value, onChange }: { value: Charge[]; onChange: (v: Charge[]) => void }) {
+function ChargesEditor({ value, onChange, roundOff, onRoundOff, base }: { value: Charge[]; onChange: (v: Charge[]) => void; roundOff: string; onRoundOff: (v: string) => void; base: number }) {
+  const before = base + chargesOut(value).reduce((a, c) => a + c.amount, 0);
+  const nearest = Math.round(before) - before;
   const set = (i: number, p: Partial<Charge>) => onChange(value.map((c, j) => (j === i ? { ...c, ...p } : c)));
   return (
     <div className="space-y-2">
@@ -210,7 +212,12 @@ function ChargesEditor({ value, onChange }: { value: Charge[]; onChange: (v: Cha
         </div>
       ))}
       <Button size="sm" variant="outline" onClick={() => onChange([...value, { type: 'delivery', amount: '', note: '' }])}><Plus />Add charge</Button>
-      <p className="text-xs text-muted">Item prices are taken as GST-inclusive. Charges are shared over the items by value and added to their cost when received, so every project or deliverable that uses them carries its share.</p>
+      <div className="flex items-center gap-2 pt-1">
+        <span className="w-44 text-sm text-muted">Round off</span>
+        <Input className="w-32 text-right" type="number" step="any" placeholder="e.g. -0.40" value={roundOff} onChange={(e) => onRoundOff(e.target.value)} />
+        <Button size="sm" variant="ghost" disabled={Math.abs(nearest) < 0.005} onClick={() => onRoundOff(String(+nearest.toFixed(2)))}>Round to {money(Math.round(before))}</Button>
+      </div>
+      <p className="text-xs text-muted">Item prices are taken as GST-inclusive. Charges are shared over the items by value and added to their cost when received, so every project or deliverable that uses them carries its share. Round off only changes the amount payable, not the stock cost.</p>
     </div>
   );
 }
@@ -226,22 +233,24 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [expected, setExpected] = useState('');
   const [notes, setNotes] = useState('');
   const [charges, setCharges] = useState<Charge[]>([]);
+  const [roundOff, setRoundOff] = useState('');
   const { data: allocs } = useQuery({ queryKey: ['allocations', vendorId], queryFn: () => api.get<any[]>('/procurement/allocations', { vendorId }), enabled: open && !!vendorId });
   const toggle = (k: string) => { const n = new Set(picked); n.has(k) ? n.delete(k) : n.add(k); setPicked(n); };
   const chosen = (allocs ?? []).filter((a) => picked.has(a.quoteId));
   const goods = chosen.reduce((s, a) => s + a.qty * a.unitPrice, 0);
   const extra = chargesOut(charges).reduce((s, c) => s + c.amount, 0);
-  const total = goods + extra;
-  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
+  const round = +roundOff || 0;
+  const total = goods + extra + round;
+  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), roundOff: round || undefined, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{extra > 0 && <>Goods {money(goods)} + charges {money(extra)} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{(extra > 0 || round !== 0) && <>Goods {money(goods)}{extra > 0 && <> + charges {money(extra)}</>}{round !== 0 && <> {round > 0 ? '+' : '−'} round off {money(Math.abs(round))}</>} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
       <div className="space-y-4">
         <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
         {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
           <ul className="divide-y rounded-xl border">{allocs.map((a) => (
             <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.origin ? ` · for ${a.origin.deliverableName ?? a.origin.projectName}${a.origin.deliverableName && a.origin.projectName ? ` (${a.origin.projectName})` : ''} · request #${a.origin.requestNumber}` : ' · standalone'}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
           ))}</ul>))}
-        <Field label="Flat charges" hint="Delivery, insurance and similar - optional"><ChargesEditor value={charges} onChange={setCharges} /></Field>
+        <Field label="Flat charges and round off" hint="Delivery, insurance and similar - optional"><ChargesEditor value={charges} onChange={setCharges} roundOff={roundOff} onRoundOff={setRoundOff} base={goods} /></Field>
         <Field label="Expected date" hint="Goods are received into the central store"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field>
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
       </div>
@@ -322,6 +331,7 @@ export function PoDetail() {
   const [closeReason, setCloseReason] = useState('');
   const [editCharges, setEditCharges] = useState<Charge[] | null>(null);
   const [chargeReason, setChargeReason] = useState('');
+  const [editRound, setEditRound] = useState('');
   const refresh = () => { qc.invalidateQueries({ queryKey: ['po'] }); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['pr'] }); qc.invalidateQueries({ queryKey: ['mreq'] }); };
   const closeLine = useMutation({
     mutationFn: () => api.post(`/procurement/orders/${id}/lines/${closing.id}/close`, { mode: closeMode, reason: closeReason.trim() || undefined }),
@@ -329,7 +339,7 @@ export function PoDetail() {
     onError: (e) => toast.error(e),
   });
   const saveCharges = useMutation({
-    mutationFn: () => api.put(`/procurement/orders/${id}/charges`, { charges: chargesOut(editCharges!), reason: chargeReason.trim() || undefined }),
+    mutationFn: () => api.put(`/procurement/orders/${id}/charges`, { charges: chargesOut(editCharges!), roundOff: +editRound || 0, reason: chargeReason.trim() || undefined }),
     onSuccess: () => { toast.success('Charges saved'); setEditCharges(null); setChargeReason(''); refresh(); },
     onError: (e) => toast.error(e),
   });
@@ -355,9 +365,10 @@ export function PoDetail() {
         <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Item</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th><th className="py-2 text-right">Amount</th>{recv && <th className="py-2 text-right print:hidden">Receive now</th>}<th className="py-2 text-right print:hidden">Received</th></tr></thead>
           <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden">{l.pending > 0 ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /> : <span className="text-xs text-muted">{l.status === 'closed' ? 'Closed' : 'Done'}</span>}</td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.receivedQty)}</td></tr>)}</tbody>
           <tfoot>
-            {(po.charges?.length ?? 0) > 0 && <>
+            {((po.charges?.length ?? 0) > 0 || po.roundOff) && <>
               <tr className="border-t"><td colSpan={3} className="py-2 text-right text-muted">Goods</td><td className="py-2 text-right tabular">{money(po.goodsTotal)}</td></tr>
               {po.charges.map((c: any) => <tr key={c.id}><td colSpan={3} className="py-1 text-right text-muted">{CHARGE_LABEL[c.type] ?? c.type}{c.note ? ` (${c.note})` : ''}</td><td className="py-1 text-right tabular">{money(c.amount)}</td></tr>)}
+              {!!po.roundOff && <tr><td colSpan={3} className="py-1 text-right text-muted">Round off</td><td className="py-1 text-right tabular">{po.roundOff < 0 ? '−' : ''}{money(Math.abs(po.roundOff))}</td></tr>}
             </>}
             <tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr></tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
@@ -372,8 +383,8 @@ export function PoDetail() {
             <Fact label="For">{originsOf(po.lines).length ? <span className="space-y-1.5">{originsOf(po.lines).map((o) => <span key={o.requestId + o.deliverableId} className="block"><OriginRef o={o} links /></span>)}</span> : 'Standalone'}</Fact>
             <Fact label="Deliver to">{po.deliverToName ?? 'Main store'}</Fact>
             <Fact label="Expected by">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>
-            <Fact label="Order value">{money(po.totalAmount)}{po.chargesTotal > 0 && <span className="block text-xs font-normal text-muted">goods {money(po.goodsTotal)} + charges {money(po.chargesTotal)}</span>}</Fact>
-            <Fact label="Flat charges">{po.chargesTotal > 0 ? <span>{money(po.chargesTotal)}<span className="block text-xs font-normal text-muted">{money(po.chargesBooked ?? 0)} in stock cost so far</span></span> : <span className="font-normal text-muted">None</span>}{canEditCharges && <button type="button" className="mt-1 flex items-center gap-1 text-xs font-normal text-brand hover:underline" onClick={() => { setEditCharges(chargesIn(po.charges)); setChargeReason(''); }}><Pencil className="h-3 w-3" />{po.chargesTotal > 0 ? 'Change' : 'Add'}</button>}</Fact>
+            <Fact label="Order value">{money(po.totalAmount)}{(po.chargesTotal > 0 || !!po.roundOff) && <span className="block text-xs font-normal text-muted">goods {money(po.goodsTotal)}{po.chargesTotal > 0 && <> + charges {money(po.chargesTotal)}</>}{!!po.roundOff && <> {po.roundOff > 0 ? '+' : '−'} round off {money(Math.abs(po.roundOff))}</>}</span>}</Fact>
+            <Fact label="Charges and round off">{po.chargesTotal > 0 ? <span>{money(po.chargesTotal)}<span className="block text-xs font-normal text-muted">{money(po.chargesBooked ?? 0)} in stock cost so far</span></span> : <span className="font-normal text-muted">None</span>}{canEditCharges && <button type="button" className="mt-1 flex items-center gap-1 text-xs font-normal text-brand hover:underline" onClick={() => { setEditCharges(chargesIn(po.charges)); setEditRound(po.roundOff ? String(po.roundOff) : ''); setChargeReason(''); }}><Pencil className="h-3 w-3" />{po.chargesTotal > 0 ? 'Change' : 'Add'}</button>}</Fact>
             <Fact label="Received value">{money(po.lines.reduce((a: number, l: any) => a + l.receivedQty * l.unitPrice, 0))}</Fact>
             <Fact label="Still to receive">{money(po.lines.reduce((a: number, l: any) => a + l.pending * l.unitPrice, 0))}</Fact>
             {closedValue > 0 && <Fact label="Closed, not received">{money(closedValue)}</Fact>}
@@ -391,10 +402,10 @@ export function PoDetail() {
           <Timeline items={po.history} />
         </Card>
       </div>
-      <Modal open={!!editCharges} onOpenChange={(o) => !o && setEditCharges(null)} title="Flat charges" description={`${po.poNumber}: delivery, insurance and similar. They are spread over the items by value into the cost of what is received.`}
+      <Modal open={!!editCharges} onOpenChange={(o) => !o && setEditCharges(null)} title="Flat charges and round off" description={`${po.poNumber}: delivery, insurance and similar. They are spread over the items by value into the cost of what is received.`}
         footer={<><Button variant="ghost" onClick={() => setEditCharges(null)}>Back</Button><Button loading={saveCharges.isPending} onClick={() => saveCharges.mutate()}>Save charges</Button></>}>
         <div className="space-y-4 text-sm">
-          {editCharges && <ChargesEditor value={editCharges} onChange={setEditCharges} />}
+          {editCharges && <ChargesEditor value={editCharges} onChange={setEditCharges} roundOff={editRound} onRoundOff={setEditRound} base={po.goodsTotal} />}
           {po.status !== 'pending_approval' && <Field label="Reason" hint="Required: the order is already approved"><Textarea rows={2} value={chargeReason} onChange={(ev) => setChargeReason(ev.target.value)} /></Field>}
           {(po.chargesBooked ?? 0) > 0 && <p className="text-xs text-muted">{money(po.chargesBooked)} is already in the cost of goods received and cannot be taken back.</p>}
         </div>

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Check, FileText, Pencil, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { Ban, Check, FileText, Pencil, Plus, RotateCcw, Search, Trash2, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -19,7 +19,8 @@ import { Fact, Timeline } from '@/components/Timeline';
 import { fmtDate, fmtDateTime, money, num } from '@/lib/format';
 import { idOf, usePlants } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
-import { ItemPicker } from '@/features/inventory/shared';
+import { useDebounced } from '@/lib/hooks';
+import { ItemPicker, PlantStoreFilter } from '@/features/inventory/shared';
 
 /** what a purchase request line still has to buy: quantity less what was closed as not needed */
 const need = (l: any) => l.quantity - (l.closedQty ?? 0);
@@ -248,7 +249,10 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
         {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
           <ul className="divide-y rounded-xl border">{allocs.map((a) => (
-            <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.origin ? ` · for ${a.origin.deliverableName ?? a.origin.projectName}${a.origin.deliverableName && a.origin.projectName ? ` (${a.origin.projectName})` : ''} · request #${a.origin.requestNumber}` : ' · standalone'}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
+            <li key={a.quoteId}>
+              <label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.origin ? ` · for ${a.origin.deliverableName ?? a.origin.projectName}${a.origin.deliverableName && a.origin.projectName ? ` (${a.origin.projectName})` : ''} · request #${a.origin.requestNumber}` : ' · standalone'}</p></div><span className="text-right tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}<span className="block font-medium">{money(a.qty * a.unitPrice)}</span></span></label>
+              {picked.has(a.quoteId) && <p className="bg-surface-2/60 px-4 py-2 pl-11 text-right text-xs text-muted">Cost <b className="tabular text-fg">{money(a.unitPrice * (1 + (goods > 0 ? extra / goods : 0)))}</b> / {a.unit}{extra > 0 ? ' with charges' : ''}</p>}
+            </li>
           ))}</ul>))}
         <Field label="Flat charges and round off" hint="Delivery, insurance and similar - optional"><ChargesEditor value={charges} onChange={setCharges} roundOff={roundOff} onRoundOff={setRoundOff} base={goods} /></Field>
         <Field label="Expected date" hint="Goods are received into the central store"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field>
@@ -264,12 +268,30 @@ function OrdersTab() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
-  const [plantId, setPlantId] = useState('');
-  const { data, isLoading } = useQuery({ queryKey: ['pos', status, plantId, page], queryFn: () => api.get('/procurement/orders', { status: status || undefined, plantId: plantId || undefined, page, limit: 30 }), placeholderData: (p) => p });
+  const [pf, setPf] = useState({ plantId: '', storeId: '' });
+  const [search, setSearch] = useState('');
+  const [vendorId, setVendorId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const vendors = useVendors();
+  const dq = useDebounced(search, 300);
+  const filtered = !!(status || pf.plantId || pf.storeId || search || vendorId || from || to);
+  const reset = (f: () => void) => { f(); setPage(1); };
+  const { data, isLoading } = useQuery({ queryKey: ['pos', status, pf, dq, vendorId, from, to, page], queryFn: () => api.get('/procurement/orders', { status: status || undefined, plantId: pf.plantId || undefined, storeId: pf.storeId || undefined, q: dq.trim() || undefined, vendorId: vendorId || undefined, from: from || undefined, to: to || undefined, page, limit: 30 }), placeholderData: (p) => p });
   return (
     <div className="space-y-3">
-      <div className="flex justify-between gap-3"><div className="flex flex-wrap gap-3"><PlantFilter value={plantId} onChange={(v) => { setPlantId(v); setPage(1); }} /><div className="w-48"><Select allowEmpty emptyLabel="All statuses" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={Object.entries(PO_STATUS_LABEL).map(([value, label]) => ({ value, label }))} /></div></div>{can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}</div>
-      <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/procurement/orders/${r.id}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: 'No purchase orders' }}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="w-60"><Input leading={<Search />} placeholder="Search PO no., vendor, item…" value={search} onChange={(e) => reset(() => setSearch(e.target.value))} /></div>
+          <div className="w-48"><Select allowEmpty emptyLabel="All statuses" placeholder="All statuses" value={status} onChange={(v) => reset(() => setStatus(v))} options={Object.entries(PO_STATUS_LABEL).map(([value, label]) => ({ value, label }))} /></div>
+          <div className="w-48"><Combobox clearable value={vendorId} onChange={(v) => reset(() => setVendorId(v))} options={(vendors.data ?? []).map((v) => ({ value: v.id, label: v.name }))} placeholder="All vendors" /></div>
+          <PlantStoreFilter value={pf} onChange={(v) => reset(() => setPf(v))} />
+          <label className="flex items-center gap-1.5 text-sm text-muted">Created<Input className="w-36" type="date" value={from} max={to || undefined} onChange={(e) => reset(() => setFrom(e.target.value))} />–<Input className="w-36" type="date" value={to} min={from || undefined} onChange={(e) => reset(() => setTo(e.target.value))} /></label>
+          {filtered && <Button variant="ghost" size="sm" onClick={() => { setStatus(''); setPf({ plantId: '', storeId: '' }); setSearch(''); setVendorId(''); setFrom(''); setTo(''); setPage(1); }}><X />Clear</Button>}
+        </div>
+        {can('procurement.order') && <Button onClick={() => setCreating(true)}><Plus />New PO</Button>}
+      </div>
+      <DataTable loading={isLoading} data={data?.items ?? []} onRowClick={(r: any) => nav(`/procurement/orders/${r.id}`)} page={data && { page, limit: 30, total: data.total, onChange: setPage }} empty={{ title: filtered ? 'No purchase orders match these filters' : 'No purchase orders' }}
         columns={[
           { header: 'PO', accessorKey: 'poNumber', cell: ({ getValue }: any) => <span className="font-medium">{getValue()}</span> },
           { header: 'Vendor', accessorKey: 'vendorName' },

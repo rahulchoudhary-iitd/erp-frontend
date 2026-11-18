@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Check, FileText, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { Ban, Check, FileText, Pencil, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -190,6 +190,31 @@ function RequestsTab() {
   );
 }
 
+// ----------------------------------------------------------------------------- flat charges
+const CHARGE_LABEL: Record<string, string> = { delivery: 'Delivery', insurance: 'Insurance', loading: 'Loading / unloading', other: 'Other' };
+type Charge = { type: string; amount: string; note: string };
+const chargesIn = (cs: any[] = []): Charge[] => cs.map((c) => ({ type: c.type, amount: String(c.amount), note: c.note ?? '' }));
+const chargesOut = (cs: Charge[]) => cs.filter((c) => +c.amount > 0).map((c) => ({ type: c.type, amount: +c.amount, note: c.note.trim() || undefined }));
+
+/** Delivery, insurance... on a purchase order: spread over its items by value into their received cost. */
+function ChargesEditor({ value, onChange }: { value: Charge[]; onChange: (v: Charge[]) => void }) {
+  const set = (i: number, p: Partial<Charge>) => onChange(value.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  return (
+    <div className="space-y-2">
+      {value.map((c, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Select className="w-44" value={c.type} onChange={(v) => set(i, { type: v })} options={Object.entries(CHARGE_LABEL).map(([k, l]) => ({ value: k, label: l }))} />
+          <Input className="w-32 text-right" type="number" min="0" step="any" placeholder="Amount" value={c.amount} onChange={(e) => set(i, { amount: e.target.value })} />
+          <Input className="min-w-0 flex-1" placeholder="Note (optional)" value={c.note} onChange={(e) => set(i, { note: e.target.value })} />
+          <Button size="sm" variant="ghost" aria-label="Remove charge" onClick={() => onChange(value.filter((_, j) => j !== i))}><Trash2 /></Button>
+        </div>
+      ))}
+      <Button size="sm" variant="outline" onClick={() => onChange([...value, { type: 'delivery', amount: '', note: '' }])}><Plus />Add charge</Button>
+      <p className="text-xs text-muted">Item prices are taken as GST-inclusive. Charges are shared over the items by value and added to their cost when received, so every project or deliverable that uses them carries its share.</p>
+    </div>
+  );
+}
+
 // ----------------------------------------------------------------------------- orders
 function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
@@ -200,19 +225,23 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [expected, setExpected] = useState('');
   const [notes, setNotes] = useState('');
+  const [charges, setCharges] = useState<Charge[]>([]);
   const { data: allocs } = useQuery({ queryKey: ['allocations', vendorId], queryFn: () => api.get<any[]>('/procurement/allocations', { vendorId }), enabled: open && !!vendorId });
   const toggle = (k: string) => { const n = new Set(picked); n.has(k) ? n.delete(k) : n.add(k); setPicked(n); };
   const chosen = (allocs ?? []).filter((a) => picked.has(a.quoteId));
-  const total = chosen.reduce((s, a) => s + a.qty * a.unitPrice, 0);
-  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
+  const goods = chosen.reduce((s, a) => s + a.qty * a.unitPrice, 0);
+  const extra = chargesOut(charges).reduce((s, c) => s + c.amount, 0);
+  const total = goods + extra;
+  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{extra > 0 && <>Goods {money(goods)} + charges {money(extra)} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
       <div className="space-y-4">
         <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
         {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
           <ul className="divide-y rounded-xl border">{allocs.map((a) => (
             <li key={a.quoteId}><label className="flex cursor-pointer items-center gap-3 px-4 py-3 text-sm hover:bg-surface-2"><input type="checkbox" checked={picked.has(a.quoteId)} onChange={() => toggle(a.quoteId)} /><div className="min-w-0 flex-1"><p className="font-medium">{a.itemName}</p><p className="text-xs text-muted">PR #{a.prNumber}{a.origin ? ` · for ${a.origin.deliverableName ?? a.origin.projectName}${a.origin.deliverableName && a.origin.projectName ? ` (${a.origin.projectName})` : ''} · request #${a.origin.requestNumber}` : ' · standalone'}</p></div><span className="tabular">{num(a.qty)} {a.unit} × {money(a.unitPrice)}</span></label></li>
           ))}</ul>))}
+        <Field label="Flat charges" hint="Delivery, insurance and similar - optional"><ChargesEditor value={charges} onChange={setCharges} /></Field>
         <Field label="Expected date" hint="Goods are received into the central store"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field>
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
       </div>
@@ -291,10 +320,17 @@ export function PoDetail() {
   const [closing, setClosing] = useState<any | null>(null);
   const [closeMode, setCloseMode] = useState<'reorder' | 'not_needed'>('reorder');
   const [closeReason, setCloseReason] = useState('');
+  const [editCharges, setEditCharges] = useState<Charge[] | null>(null);
+  const [chargeReason, setChargeReason] = useState('');
   const refresh = () => { qc.invalidateQueries({ queryKey: ['po'] }); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['pr'] }); qc.invalidateQueries({ queryKey: ['mreq'] }); };
   const closeLine = useMutation({
     mutationFn: () => api.post(`/procurement/orders/${id}/lines/${closing.id}/close`, { mode: closeMode, reason: closeReason.trim() || undefined }),
     onSuccess: () => { toast.success('Line closed', closeMode === 'reorder' ? 'The quantity is open on the purchase request to order again.' : 'The quantity is no longer being bought.'); setClosing(null); refresh(); },
+    onError: (e) => toast.error(e),
+  });
+  const saveCharges = useMutation({
+    mutationFn: () => api.put(`/procurement/orders/${id}/charges`, { charges: chargesOut(editCharges!), reason: chargeReason.trim() || undefined }),
+    onSuccess: () => { toast.success('Charges saved'); setEditCharges(null); setChargeReason(''); refresh(); },
     onError: (e) => toast.error(e),
   });
   const approve = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/approve`), onSuccess: () => { toast.success('Approved'); refresh(); }, onError: (e) => toast.error(e) });
@@ -302,6 +338,7 @@ export function PoDetail() {
   const receive = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/receive`, { invoiceNo: invoiceNo || undefined, lines: Object.entries(recv!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }), onSuccess: () => { toast.success('Goods received into stock'); setRecv(null); refresh(); }, onError: (e) => toast.error(e) });
   if (!po) return <Skeleton className="h-96" />;
   const open = po.status === 'approved' || po.status === 'partially_received';
+  const canEditCharges = !['cancelled', 'fully_received', 'closed'].includes(po.status) && can('procurement.approve', 'procurement.order');
   const canCloseLines = open && can('procurement.approve', 'procurement.order');
   const closedValue = po.lines.reduce((a: number, l: any) => a + (l.closedQty ?? 0) * l.unitPrice, 0);
   const v = po.vendorSnapshot ?? {}; const e = po.enterpriseSnapshot ?? {};
@@ -317,7 +354,12 @@ export function PoDetail() {
         <div className="mt-6 grid gap-6 sm:grid-cols-2"><div><p className="text-xs font-semibold uppercase text-muted">Vendor</p><p className="font-medium">{v.name}</p><p className="whitespace-pre-line text-sm text-muted">{v.address}</p>{v.gstNumber && <p className="text-sm text-muted">GST {v.gstNumber}</p>}</div><div><p className="text-xs font-semibold uppercase text-muted">Deliver to</p><p className="font-medium">{po.deliverToName}</p>{po.expectedDate && <p className="text-sm text-muted">Expected {fmtDate(po.expectedDate)}</p>}</div></div>
         <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Item</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th><th className="py-2 text-right">Amount</th>{recv && <th className="py-2 text-right print:hidden">Receive now</th>}<th className="py-2 text-right print:hidden">Received</th></tr></thead>
           <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden">{l.pending > 0 ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /> : <span className="text-xs text-muted">{l.status === 'closed' ? 'Closed' : 'Done'}</span>}</td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.receivedQty)}</td></tr>)}</tbody>
-          <tfoot><tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr></tfoot></table>
+          <tfoot>
+            {(po.charges?.length ?? 0) > 0 && <>
+              <tr className="border-t"><td colSpan={3} className="py-2 text-right text-muted">Goods</td><td className="py-2 text-right tabular">{money(po.goodsTotal)}</td></tr>
+              {po.charges.map((c: any) => <tr key={c.id}><td colSpan={3} className="py-1 text-right text-muted">{CHARGE_LABEL[c.type] ?? c.type}{c.note ? ` (${c.note})` : ''}</td><td className="py-1 text-right tabular">{money(c.amount)}</td></tr>)}
+            </>}
+            <tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr></tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
       </Card>
@@ -330,7 +372,8 @@ export function PoDetail() {
             <Fact label="For">{originsOf(po.lines).length ? <span className="space-y-1.5">{originsOf(po.lines).map((o) => <span key={o.requestId + o.deliverableId} className="block"><OriginRef o={o} links /></span>)}</span> : 'Standalone'}</Fact>
             <Fact label="Deliver to">{po.deliverToName ?? 'Main store'}</Fact>
             <Fact label="Expected by">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>
-            <Fact label="Order value">{money(po.totalAmount)}</Fact>
+            <Fact label="Order value">{money(po.totalAmount)}{po.chargesTotal > 0 && <span className="block text-xs font-normal text-muted">goods {money(po.goodsTotal)} + charges {money(po.chargesTotal)}</span>}</Fact>
+            <Fact label="Flat charges">{po.chargesTotal > 0 ? <span>{money(po.chargesTotal)}<span className="block text-xs font-normal text-muted">{money(po.chargesBooked ?? 0)} in stock cost so far</span></span> : <span className="font-normal text-muted">None</span>}{canEditCharges && <button type="button" className="mt-1 flex items-center gap-1 text-xs font-normal text-brand hover:underline" onClick={() => { setEditCharges(chargesIn(po.charges)); setChargeReason(''); }}><Pencil className="h-3 w-3" />{po.chargesTotal > 0 ? 'Change' : 'Add'}</button>}</Fact>
             <Fact label="Received value">{money(po.lines.reduce((a: number, l: any) => a + l.receivedQty * l.unitPrice, 0))}</Fact>
             <Fact label="Still to receive">{money(po.lines.reduce((a: number, l: any) => a + l.pending * l.unitPrice, 0))}</Fact>
             {closedValue > 0 && <Fact label="Closed, not received">{money(closedValue)}</Fact>}
@@ -348,6 +391,14 @@ export function PoDetail() {
           <Timeline items={po.history} />
         </Card>
       </div>
+      <Modal open={!!editCharges} onOpenChange={(o) => !o && setEditCharges(null)} title="Flat charges" description={`${po.poNumber}: delivery, insurance and similar. They are spread over the items by value into the cost of what is received.`}
+        footer={<><Button variant="ghost" onClick={() => setEditCharges(null)}>Back</Button><Button loading={saveCharges.isPending} onClick={() => saveCharges.mutate()}>Save charges</Button></>}>
+        <div className="space-y-4 text-sm">
+          {editCharges && <ChargesEditor value={editCharges} onChange={setEditCharges} />}
+          {po.status !== 'pending_approval' && <Field label="Reason" hint="Required: the order is already approved"><Textarea rows={2} value={chargeReason} onChange={(ev) => setChargeReason(ev.target.value)} /></Field>}
+          {(po.chargesBooked ?? 0) > 0 && <p className="text-xs text-muted">{money(po.chargesBooked)} is already in the cost of goods received and cannot be taken back.</p>}
+        </div>
+      </Modal>
       <Modal open={!!closing} onOpenChange={(o) => !o && setClosing(null)} title="Close the remaining quantity" description={closing ? `${closing.itemName}: ${num(closing.pending)} ${closing.unit} still due of ${num(closing.qty)} ordered (${num(closing.receivedQty)} received). The other lines of this order are not affected.` : undefined}
         footer={<><Button variant="ghost" onClick={() => setClosing(null)}>Back</Button><Button loading={closeLine.isPending} onClick={() => closeLine.mutate()}><Ban />Close {closing ? `${num(closing.pending)} ${closing.unit}` : ''}</Button></>}>
         <div className="space-y-4 text-sm">

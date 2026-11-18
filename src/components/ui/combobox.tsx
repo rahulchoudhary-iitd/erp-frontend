@@ -7,7 +7,7 @@ import type { Option } from './select';
 
 const triggerCls = 'flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border bg-surface px-3 py-1 text-left text-sm shadow-sm transition-colors hover:border-border-strong focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/30 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-60';
 
-function List({ options, selected, onPick, search, onSearch, loading, emptyText }: { options: Option[]; selected: Set<string>; onPick: (v: string) => void; search?: string; onSearch?: (s: string) => void; loading?: boolean; emptyText?: string }) {
+function List({ options, selected, onPick, search, onSearch, loading, emptyText }: { options: Option[]; selected: Set<string>; onPick: (v: string) => void; search?: string; onSearch?: (s: string) => void; loading?: boolean; emptyText?: ReactNode }) {
   return (
     <Command shouldFilter={!onSearch} className="w-full">
       <div className="flex items-center gap-2 border-b px-3">
@@ -30,7 +30,7 @@ function List({ options, selected, onPick, search, onSearch, loading, emptyText 
 
 /** Searchable single select - for long lists (people, items, vendors). `onSearch` switches it to server-side filtering. */
 export function Combobox({ value, onChange, options, placeholder = 'Select…', clearable, disabled, onSearch, loading, className, emptyText }: {
-  value?: string | null; onChange: (v: string) => void; options: Option[]; placeholder?: string; clearable?: boolean; disabled?: boolean; onSearch?: (s: string) => void; loading?: boolean; className?: string; emptyText?: string;
+  value?: string | null; onChange: (v: string) => void; options: Option[]; placeholder?: string; clearable?: boolean; disabled?: boolean; onSearch?: (s: string) => void; loading?: boolean; className?: string; emptyText?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');

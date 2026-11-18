@@ -27,8 +27,8 @@ export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find
   const offer = allowCreate && can('inventory.catalog') && !isFetching && dq.trim() !== '' && s === dq && !items.length;
   return (
     <div className="min-w-0">
-      <Combobox value={value} onChange={(v) => onChange(v, items.find((i) => i.id === v))} options={opts} onSearch={setS} loading={isFetching} placeholder={placeholder} emptyText="No matching items" />
-      {offer && <button type="button" className="mt-1 flex items-center gap-1 text-xs text-brand hover:underline" onClick={() => setCreating(true)}><Plus className="h-3 w-3" />Not in the catalog? Create “{dq.trim()}”</button>}
+      <Combobox value={value} onChange={(v) => onChange(v, items.find((i) => i.id === v))} options={opts} onSearch={setS} loading={isFetching} placeholder={placeholder}
+        emptyText={offer ? <span className="flex flex-col items-center gap-2">No matching items<button type="button" className="flex items-center gap-1 rounded-lg border px-3 py-1.5 font-medium text-brand hover:bg-surface-2" onClick={() => setCreating(true)}><Plus className="h-3.5 w-3.5" />Create “{dq.trim()}” as a new item</button></span> : 'No matching items'} />
       {creating && tree && <ItemModal item={{ name: dq.trim() }} tree={tree} withOpening={false} onClose={() => setCreating(false)} onSaved={(it) => { const id = it.id ?? String(it._id); onChange(id, { ...it, id }); }} />}
     </div>
   );

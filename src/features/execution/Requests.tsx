@@ -21,7 +21,7 @@ import { idOf } from '@/lib/queries';
 import { useToast } from '@/lib/toast';
 import { cn } from '@/lib/cn';
 import { EXEC_PM, EXEC_PROC, EXEC_SUPERVISOR } from './perms';
-import { BoqPosition, channelLabel, FULFIL_LABEL, LINE_LABEL, LINE_TONE, poNo, REQ_LABEL, reqNo, useExecVendors, useUpload } from './shared';
+import { BoqPosition, channelLabel, ExecItemPicker, FULFIL_LABEL, LINE_LABEL, LINE_TONE, poNo, REQ_LABEL, reqNo, useExecVendors, useUpload } from './shared';
 
 const due = (f: any) => Math.max(0, f.qty - f.received - (f.closedQty ?? 0));
 
@@ -38,6 +38,9 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
   const site = projectId || (mySites.length === 1 ? mySites[0].projectId : '');
   const boq = useQuery({ queryKey: ['exec-boq', site], queryFn: () => api.get<any>(`/execution/sites/${site}/boq`), enabled: open && !!site });
   const approved = !!boq.data && boq.data.version > 0;
+  const settings = useQuery({ queryKey: ['exec-settings'], queryFn: () => api.get<any>('/execution/settings'), enabled: open });
+  // no approved BOQ yet, but the company lets requests go ahead unchecked
+  const free = !approved && !!settings.data?.allowRequestsWithoutBoq;
   const materials = (boq.data?.lines ?? []).filter((l: any) => l.kind === 'material' && l.itemId);
   const lineOf = (itemId: string) => materials.find((l: any) => l.itemId === itemId);
   const blank = { itemId: '', qty: '', notes: '', image: null, unit: '' };
@@ -45,7 +48,7 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
   const set = (i: number, p: any) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
   const over = (l: any) => { const b = lineOf(l.itemId); return !!b && +l.qty > b.remaining + 1e-9; };
   const siteRow = mySites.find((x) => x.projectId === site);
-  const valid = !!site && !!siteRow?.managerId && approved && lines.some((l) => l.itemId && +l.qty > 0) && !lines.some(over);
+  const valid = !!site && !!siteRow?.managerId && (approved || free) && lines.some((l) => l.itemId && +l.qty > 0) && !lines.some(over);
   const m = useMutation({
     mutationFn: () => api.post('/execution/requests', { projectId: site, lines: lines.filter((l) => l.itemId && +l.qty > 0).map((l) => ({ itemId: l.itemId, qty: +l.qty, notes: l.notes || undefined, image: l.image ?? undefined })) }),
     onSuccess: (r) => { toast.success('Request sent to the project manager'); qc.invalidateQueries({ queryKey: ['exec-requests'] }); qc.invalidateQueries({ queryKey: ['exec-boq'] }); setLines([blank]); onClose(); nav(`/execution/requests/${idOf(r)}`); }, onError: (e) => toast.error(e),
@@ -61,8 +64,9 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
         )}
         {site && !siteRow?.managerId && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no project manager assigned, so nobody could approve the request. Ask an administrator to assign one in Sites & stock.</p>}
         {site && !!siteRow?.managerId && !siteRow?.procurementManagerId && <p className="rounded-xl border border-dashed p-4 text-sm text-muted">This site has no procurement manager assigned yet, so level 2 will wait for whoever is assigned later. Ask an administrator to assign one in Sites & stock.</p>}
-        {site && !boq.isLoading && !approved && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no approved BOQ yet, so nothing can be requested. Ask for the BOQ to be prepared and approved.</p>}
-        {approved && (
+        {site && !boq.isLoading && !settings.isLoading && !approved && !free && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no approved BOQ yet, so nothing can be requested. Ask for the BOQ to be prepared and approved.</p>}
+        {site && free && <p className="rounded-xl border border-dashed p-4 text-sm text-muted">This site's BOQ is not approved yet. You can still request material; it is not checked against a BOQ until one is approved.</p>}
+        {(approved || free) && (
           <div className="space-y-2">
             <div className="flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setLines([...lines, blank])}><Plus />Add line</Button></div>
             {lines.map((l, i) => {
@@ -70,8 +74,10 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
               return (
                 <div key={i} className="space-y-2 rounded-xl border p-3">
                   <div className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-center gap-2">
-                    <Combobox value={l.itemId} onChange={(v) => set(i, { itemId: v, unit: lineOf(v)?.unit ?? '' })} placeholder="Find a BOQ item…" emptyText="Not in the BOQ"
+                    {free ? <ExecItemPicker value={l.itemId} onChange={(v, it) => set(i, { itemId: v, unit: it?.unit ?? '' })} /> : (
+                      <Combobox value={l.itemId} onChange={(v) => set(i, { itemId: v, unit: lineOf(v)?.unit ?? '' })} placeholder="Find a BOQ item…" emptyText="Not in the BOQ"
                       options={materials.map((x: any) => ({ value: x.itemId, label: x.description, hint: `${num(x.remaining)} ${x.unit} left`, disabled: x.remaining <= 1e-9 || lines.some((o, j) => j !== i && o.itemId === x.itemId) }))} />
+                    )}
                     <div className="relative"><Input type="number" min="0" step="any" placeholder="Qty" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} className={cn(over(l) && 'border-bad')} />{l.unit && <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted">{l.unit}</span>}</div>
                     <Button variant="ghost" size="icon-sm" className="text-bad" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 /></Button>
                   </div>

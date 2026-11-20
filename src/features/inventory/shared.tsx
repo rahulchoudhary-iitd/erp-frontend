@@ -22,7 +22,7 @@ export function ItemPicker({ value, onChange, selectedLabel, placeholder = 'Find
   const { data, isFetching } = useQuery({ queryKey: ['item-search', dq], queryFn: () => api.get('/inventory/stock', { q: dq, limit: 30 }), staleTime: 15_000 });
   const { data: tree } = useQuery({ queryKey: ['inv-tree'], queryFn: () => api.get<any[]>('/inventory/tree'), staleTime: 60_000, enabled: creating });
   const items: any[] = data?.items ?? [];
-  const opts = items.map((i) => ({ value: i.id, label: i.name, hint: `${i.qty} ${i.unit}` }));
+  const opts = items.map((i) => ({ value: i.id, label: i.name, hint: `${i.qty} ${i.unit}${i.isTool ? ' · tool' : ''}` }));
   if (value && !opts.find((o) => o.value === value) && selectedLabel) opts.unshift({ value, label: selectedLabel, hint: '' });
   const offer = allowCreate && can('inventory.catalog') && !isFetching && dq.trim() !== '' && s === dq && !items.length;
   return (

@@ -148,21 +148,23 @@ function BomsTab() {
 }
 
 // ----------------------------------------------------------------------------- import
-const ALIASES = { group: ['group', 'item group'], category: ['category'], name: ['name', 'item', 'item name'], unit: ['unit', 'uom'], sku: ['sku', 'code'], reorderLevel: ['reorder level', 'reorder', 'min stock'], openingQty: ['qty', 'quantity', 'opening qty', 'opening quantity'], unitCost: ['unit cost', 'cost', 'rate', 'price'], location: ['store', 'location', 'store name'] };
+const ALIASES = { group: ['group', 'item group'], category: ['category'], name: ['name', 'item', 'item name'], unit: ['unit', 'uom'], sku: ['sku', 'code'], reorderLevel: ['reorder level', 'reorder', 'min stock'], isTool: ['tool', 'is tool', 'returnable', 'returnable tool', 'tool (yes/no)'], openingQty: ['qty', 'quantity', 'opening qty', 'opening quantity'], unitCost: ['unit cost', 'cost', 'rate', 'price'], location: ['store', 'location', 'store name'] };
 /** A sample sheet built from the company's own stores: one Qty / Unit cost pair per store, filled for some rows and left empty for others. */
 function buildDemo(storeNames: string[]) {
   const stores = storeNames.length ? storeNames : ['Main store'];
-  const head = ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', ...stores.flatMap((s) => [`Qty (${s})`, `Unit cost (${s})`])];
-  // [group, category, name, unit, sku, reorder, [qty, cost] for each store; blank where that store holds none]
-  const items: Array<[string, string, string, string, string, string, Array<[string, string]>]> = [
-    ['Wood', 'Plywood', 'Plywood 18mm BWP', 'sheet', 'PLY-18', '20', [['120', '2150'], ['40', '2150'], ['25', '2200']]],
-    ['Wood', 'Plywood', 'Plywood 12mm BWP', 'sheet', 'PLY-12', '20', [['80', '1650'], ['', ''], ['10', '1700']]],
-    ['Wood', 'Laminates', 'Laminate 1mm Walnut', 'sheet', 'LAM-WAL', '30', [['200', '980'], ['60', '980'], ['', '']]],
-    ['Hardware', 'Hinges', 'Soft-close hinge', 'pcs', 'HNG-SC', '100', [['500', '85'], ['', ''], ['150', '88']]],
-    ['Hardware', 'Screws', 'Screw 1.5 inch', 'box', 'SCR-15', '10', [['40', '120'], ['', ''], ['', '']]],
-    ['Finishing', 'Adhesives', 'Wood adhesive 5L', 'can', '', '5', [['', ''], ['', ''], ['', '']]],
+  const head = ['Group', 'Category', 'Name', 'Unit', 'SKU', 'Reorder level', 'Tool', ...stores.flatMap((s) => [`Qty (${s})`, `Unit cost (${s})`])];
+  // [group, category, name, unit, sku, reorder, tool, [qty, cost] for each store; blank where that store holds none]
+  const items: Array<[string, string, string, string, string, string, string, Array<[string, string]>]> = [
+    ['Wood', 'Plywood', 'Plywood 18mm BWP', 'sheet', 'PLY-18', '20', 'No', [['120', '2150'], ['40', '2150'], ['25', '2200']]],
+    ['Wood', 'Plywood', 'Plywood 12mm BWP', 'sheet', 'PLY-12', '20', 'No', [['80', '1650'], ['', ''], ['10', '1700']]],
+    ['Wood', 'Laminates', 'Laminate 1mm Walnut', 'sheet', 'LAM-WAL', '30', '', [['200', '980'], ['60', '980'], ['', '']]],
+    ['Hardware', 'Hinges', 'Soft-close hinge', 'pcs', 'HNG-SC', '100', '', [['500', '85'], ['', ''], ['150', '88']]],
+    ['Hardware', 'Screws', 'Screw 1.5 inch', 'box', 'SCR-15', '10', '', [['40', '120'], ['', ''], ['', '']]],
+    ['Finishing', 'Adhesives', 'Wood adhesive 5L', 'can', '', '5', '', [['', ''], ['', ''], ['', '']]],
+    ['Equipment', 'Power tools', 'Cordless drill', 'pcs', 'TL-DRILL', '', 'Yes', [['4', '6500'], ['2', '6500'], ['', '']]],
+    ['Equipment', 'Hand tools', 'Bar clamp 600mm', 'pcs', 'TL-CLAMP', '', 'Yes', [['20', '850'], ['', ''], ['', '']]],
   ];
-  return [head, ...items.map(([g, c, n, u, sku, re, q]) => [g, c, n, u, sku, re, ...stores.flatMap((_, i) => q[i % q.length] ?? ['', ''])])];
+  return [head, ...items.map(([g, c, n, u, sku, re, tool, q]) => [g, c, n, u, sku, re, tool, ...stores.flatMap((_, i) => q[i % q.length] ?? ['', ''])])];
 }
 
 /**
@@ -221,7 +223,8 @@ function ImportTab() {
       <div className="mt-3 rounded-xl border bg-surface-2/40 p-4 text-sm">
         <p className="font-medium">How to fill the sheet</p>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-muted">
-          <li><b className="text-fg">Required columns:</b> Group, Category, Name, Unit. <b className="text-fg">Optional:</b> SKU, Reorder level.</li>
+          <li><b className="text-fg">Required columns:</b> Group, Category, Name, Unit. <b className="text-fg">Optional:</b> SKU, Reorder level, Tool.</li>
+          <li><b className="text-fg">Tool:</b> <code className="rounded bg-surface px-1">Yes</code> for a returnable tool (requested and returned like material, never part of a project's cost); <code className="rounded bg-surface px-1">No</code> or empty for material.</li>
           <li><b className="text-fg">Opening stock, store by store:</b> add two columns for every store that holds stock, named after the store - <code className="rounded bg-surface px-1">Qty (Store name)</code> and <code className="rounded bg-surface px-1">Unit cost (Store name)</code>. Leave them empty for a store that holds none.{storeNames.length > 0 && <> Your stores: {storeNames.map((n) => <code key={n} className="mr-1 rounded bg-surface px-1">{n}</code>)}</>}</li>
           <li>A quantity needs its unit cost, and a cost needs its quantity. Store names must match the stores above.</li>
           <li><b className="text-fg">Only a store's manager (or the Admin) can enter opening stock for that store, and a store needs a manager before any stock can be entered.</b> A row for a store you do not manage rejects the whole sheet.</li>
@@ -242,13 +245,13 @@ function ImportTab() {
           <div className={plan.ok ? 'rounded-lg border border-ok/30 bg-ok-soft p-3 text-sm' : 'rounded-lg border border-bad/30 bg-bad-soft p-3 text-sm'}>
             <p className="font-medium">{plan.ok ? `Ready: ${file} - every row is correct.` : `${sm.invalid ? `${sm.invalid} of ${sm.rows} row${sm.rows === 1 ? '' : 's'} need fixing` : 'The sheet needs fixing'} - nothing will be imported until the sheet is correct.`}</p>
             {!!plan.sheetErrors?.length && <ul className="mt-1 list-disc pl-5 text-bad">{plan.sheetErrors.map((x: string) => <li key={x}>{x}</li>)}</ul>}
-            <p className="mt-0.5 text-muted">{sm.rows} item{sm.rows === 1 ? '' : 's'} · {sm.withStock} with opening stock worth {money(sm.stockValue)} · {sm.newGroups} new group{sm.newGroups === 1 ? '' : 's'} · {sm.newCategories} new categor{sm.newCategories === 1 ? 'y' : 'ies'}</p>
+            <p className="mt-0.5 text-muted">{sm.rows} item{sm.rows === 1 ? '' : 's'}{sm.tools ? ` · ${sm.tools} tool${sm.tools === 1 ? '' : 's'}` : ''} · {sm.withStock} with opening stock worth {money(sm.stockValue)} · {sm.newGroups} new group{sm.newGroups === 1 ? '' : 's'} · {sm.newCategories} new categor{sm.newCategories === 1 ? 'y' : 'ies'}</p>
           </div>
           {!plan.ok && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />Only rows with problems</label>}
           <DataTable data={shown} dense rowClassName={(r: any) => (r.errors.length ? 'bg-bad-soft/40' : '')} empty={{ title: 'No rows to show' }}
             columns={[
               { header: 'Row', accessorKey: 'row', cell: ({ getValue }: any) => <span className="tabular text-muted">{getValue()}</span> },
-              { header: 'Item', accessorKey: 'name', cell: ({ row: { original: r } }: any) => <div className="min-w-[14rem]"><p className="font-medium">{r.name || <span className="text-bad">(no name)</span>}</p><p className="text-xs text-muted">{r.group}{r.newGroup && <Badge tone="info" className="ml-1">new</Badge>} › {r.category}{r.newCategory && <Badge tone="info" className="ml-1">new</Badge>}{r.sku ? ` · ${r.sku}` : ''}</p></div> },
+              { header: 'Item', accessorKey: 'name', cell: ({ row: { original: r } }: any) => <div className="min-w-[14rem]"><p className="font-medium">{r.name || <span className="text-bad">(no name)</span>}{r.isTool && <Badge tone="info" className="ml-2">Tool</Badge>}</p><p className="text-xs text-muted">{r.group}{r.newGroup && <Badge tone="info" className="ml-1">new</Badge>} › {r.category}{r.newCategory && <Badge tone="info" className="ml-1">new</Badge>}{r.sku ? ` · ${r.sku}` : ''}</p></div> },
               { header: 'Unit', accessorKey: 'unit' },
               { header: 'Qty', accessorKey: 'openingQty', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular">{getValue() ? num(getValue()) : '—'}</span> },
               { header: 'Avg unit cost', accessorKey: 'unitCost', meta: { className: 'text-right' }, cell: ({ row: { original: r } }: any) => <span className="tabular">{r.openingQty ? money(r.unitCost) : '—'}</span> },

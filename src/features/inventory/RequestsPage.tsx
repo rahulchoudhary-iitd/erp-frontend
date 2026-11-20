@@ -128,15 +128,15 @@ function ReturnsTab() {
   const act = useMutation({ mutationFn: ({ id, a, reason }: any) => api.post(`/inventory/returns/${id}/${a}`, a === 'reject' ? { reason } : {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
   const cols = [
     { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">RET-{String(getValue()).padStart(4, '0')}</span> },
-    { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.itemName}</p><p className="text-xs text-muted">{r.reason}</p></div> },
+    { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: r } }: any) => <div><p className="flex flex-wrap items-center gap-1.5 font-medium">{r.itemName}{r.isTool && <Badge tone={r.condition === 'lost' ? 'bad' : r.condition === 'damaged' ? 'warn' : 'info'}>{r.condition === 'lost' ? 'Tool · lost' : r.condition === 'damaged' ? 'Tool · damaged' : 'Tool'}</Badge>}</p><p className="text-xs text-muted">{r.reason}</p></div> },
     { header: 'Qty', accessorKey: 'qty', cell: ({ row: { original: r } }: any) => <span className="tabular">{num(r.qty)} {r.unit}</span> },
     { header: 'From', accessorKey: 'projectName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div><p className="text-muted">{r.deliverableName ?? r.projectName}</p>{r.plantName && <p className="text-xs text-subtle">{r.plantName}</p>}</div> },
     { header: 'Back to', accessorKey: 'toName', enableSorting: false, cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
     { header: 'By', accessorKey: 'requestedByUser', enableSorting: false, cell: ({ getValue }: any) => getValue()?.name ?? '—' },
-    { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
+    { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} label={getValue() === 'lost' ? 'Written off' : undefined} /> },
     { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => (
       <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-        {r.can?.approve && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>Approve</Button></>}
+        {r.can?.approve && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>{r.condition === 'lost' ? 'Approve write-off' : 'Approve'}</Button></>}
         {r.status === 'approved' && r.requestedBy === me?.user.id && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'dispatch' })}>Mark dispatched</Button>}
         {r.can?.receive && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive' })}>Receive</Button>}
         {['pending', 'approved'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button>}
@@ -150,18 +150,24 @@ function NewReturn({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const { options: projects } = useProjects();
-  const [f, setF] = useState<any>({ projectId: '', deliverableId: '', itemId: '', label: '', qty: '', reason: '' });
-  useEffect(() => { if (open) setF({ projectId: '', deliverableId: '', itemId: '', label: '', qty: '', reason: '' }); }, [open]);
+  const [f, setF] = useState<any>({ projectId: '', deliverableId: '', itemId: '', label: '', qty: '', reason: '', condition: 'good' });
+  useEffect(() => { if (open) setF({ projectId: '', deliverableId: '', itemId: '', label: '', qty: '', reason: '', condition: 'good' }); }, [open]);
   const dels = useQuery({ queryKey: ['deliverables', f.projectId], queryFn: () => api.get(`/projects/${f.projectId}/deliverables`), enabled: open && !!f.projectId });
   const held = useQuery({ queryKey: ['held', f.deliverableId, f.itemId], queryFn: () => api.get('/inventory/held', { deliverableId: f.deliverableId, itemId: f.itemId }), enabled: !!f.deliverableId && !!f.itemId });
-  const m = useMutation({ mutationFn: () => api.post('/inventory/returns', { itemId: f.itemId, qty: +f.qty, deliverableId: f.deliverableId, reason: f.reason || undefined }), onSuccess: () => { toast.success('Return requested'); qc.invalidateQueries({ queryKey: ['returns'] }); onClose(); }, onError: (e) => toast.error(e) });
+  const isTool = !!held.data?.isTool;
+  const lost = isTool && f.condition === 'lost';
+  const m = useMutation({ mutationFn: () => api.post('/inventory/returns', { itemId: f.itemId, qty: +f.qty, deliverableId: f.deliverableId, reason: f.reason || undefined, condition: isTool ? f.condition : undefined }), onSuccess: () => { toast.success(lost ? 'Reported lost - waiting for approval' : 'Return requested'); qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['tools'] }); onClose(); }, onError: (e) => toast.error(e) });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Return material to the store" description="Send unused material back. The deliverable's cost and the store's stock are only adjusted when the store receives it."
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.itemId || !+f.qty || !f.deliverableId} onClick={() => m.mutate()}>Request return</Button></>}>
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Return to the store" description="Send unused material or a tool back. The deliverable's cost (material only - tools never cost it) and the store's stock change when the store receives it."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.itemId || !+f.qty || !f.deliverableId || (lost && !f.reason.trim())} onClick={() => m.mutate()}>{lost ? 'Report lost' : 'Request return'}</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} /></Field><Field label="Deliverable"><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>
         <div className="grid gap-4 sm:grid-cols-[1fr_8rem]"><Field label="Item"><ItemPicker value={f.itemId} selectedLabel={f.label} onChange={(id, it) => setF({ ...f, itemId: id, label: it?.name ?? '' })} /></Field><Field label="Quantity" hint={held.data ? `${held.data.qty} held` : undefined}><Input type="number" min="0" step="any" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field></div>
-        <Field label="Reason"><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
+        {isTool && <Field label="Tool condition"><div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
+          {([['good', 'Good', 'Back on the shelf'], ['damaged', 'Damaged', 'Back, noted as damaged'], ['lost', 'Lost', 'Not coming back - the plant head approves the write-off']] as const).map(([c, t, h]) => (
+            <button key={c} type="button" role="radio" aria-checked={f.condition === c} onClick={() => setF({ ...f, condition: c })} className={`rounded-lg border p-2.5 text-left text-sm transition-colors ${f.condition === c ? 'border-brand/40 bg-brand-soft/30' : 'hover:bg-surface-2'}`}><span className="block font-medium">{t}</span><span className="text-xs text-muted">{h}</span></button>
+          ))}</div></Field>}
+        <Field label="Reason" hint={lost ? 'Required: how it was lost' : undefined}><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
     </Modal>
   );

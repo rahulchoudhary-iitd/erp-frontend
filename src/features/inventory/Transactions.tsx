@@ -18,6 +18,8 @@ const TYPES = [
   { value: 'return_in,return_out', label: 'Returns' },
   { value: 'adjustment', label: 'Adjustments' },
   { value: 'transfer_in,transfer_out', label: 'Transfers' },
+  { value: 'purchase_return', label: 'Returned to vendor' },
+  { value: 'tool_issue,tool_return', label: 'Tools issued & returned' },
 ];
 
 const docLink = (d: any) => (d?.kind === 'request' ? `/inventory/requests/${d.id}` : d?.kind === 'return' ? '/inventory/requests?tab=returns' : d?.kind === 'adjustment' ? '/inventory/requests?tab=adjustments' : null);
@@ -26,7 +28,7 @@ const docLink = (d: any) => (d?.kind === 'request' ? `/inventory/requests/${d.id
  * The stock transaction trail. Used at store level (everything), item level and deliverable level - pass the scope you want.
  * `compact` drops the filter bar and the less important columns for use inside a side sheet.
  */
-export function TransactionsTable({ itemId, deliverableId, projectId, compact, limit = 25 }: { itemId?: string; deliverableId?: string; projectId?: string; compact?: boolean; limit?: number }) {
+export function TransactionsTable({ itemId, deliverableId, projectId, compact, limit = 25, types }: { itemId?: string; deliverableId?: string; projectId?: string; compact?: boolean; limit?: number; /** fixed transaction types (the type filter is then hidden) */ types?: string }) {
   const [q, setQ] = useState('');
   const dq = useDebounced(q);
   const [type, setType] = useState('');
@@ -34,7 +36,7 @@ export function TransactionsTable({ itemId, deliverableId, projectId, compact, l
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [pf, setPf] = useState({ plantId: '', storeId: '' });
-  const params = { plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, itemId, deliverableId, projectId, type: type || undefined, from: from || undefined, to: to || undefined, q: dq || undefined, page, limit };
+  const params = { plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, itemId, deliverableId, projectId, type: types || type || undefined, from: from || undefined, to: to || undefined, q: dq || undefined, page, limit };
   const { data, isLoading } = useQuery({ queryKey: ['ledger', params], queryFn: () => api.get('/inventory/ledger', params), placeholderData: (p) => p });
   const t = data?.totals;
   const cols = [
@@ -57,7 +59,7 @@ export function TransactionsTable({ itemId, deliverableId, projectId, compact, l
         <div className="flex flex-wrap items-center gap-3">
           {!itemId && <div className="min-w-[14rem] flex-1 sm:max-w-xs"><Input leading={<Search />} placeholder="Search items…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>}
           <PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} />
-          <div className="w-60"><Select allowEmpty emptyLabel="All transactions" placeholder="All transactions" value={type} onChange={(v) => { setType(v); setPage(1); }} options={TYPES} /></div>
+          {!types && <div className="w-60"><Select allowEmpty emptyLabel="All transactions" placeholder="All transactions" value={type} onChange={(v) => { setType(v); setPage(1); }} options={TYPES} /></div>}
           <label className="flex items-center gap-2 text-sm text-muted">From<Input className="h-9 w-40" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} /></label>
           <label className="flex items-center gap-2 text-sm text-muted">To<Input className="h-9 w-40" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} /></label>
         </div>

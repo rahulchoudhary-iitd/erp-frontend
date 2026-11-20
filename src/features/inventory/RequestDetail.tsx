@@ -135,7 +135,7 @@ export default function RequestDetail() {
             const remaining = target(l) - l.providedQty;
             return (
               <tr key={l.id}>
-                <td className="px-4 py-3 font-medium">{l.itemName}<span className="ml-1 text-xs font-normal text-muted">{l.unit}</span></td>
+                <td className="px-4 py-3 font-medium">{l.itemName}<span className="ml-1 text-xs font-normal text-muted">{l.unit}</span>{l.isTool && <Badge tone="info" className="ml-2" title="Returnable tool: issued at no cost to the deliverable, to be returned">Tool</Badge>}</td>
                 <td className="px-4 py-3">{pending && r.can?.approve && (avail.data?.stores?.length ?? 0) > 1 ? <div className="w-48"><Select size="sm" value={stores[l.id]} onChange={(v) => setStores({ ...stores, [l.id]: v })} options={avail.data.stores.map((s: any) => ({ value: s.id, label: s.name, hint: `${num(avail.data.items?.[l.itemId]?.[s.id] ?? 0)} ${l.unit}` }))} /><StockHint stores={avail.data.stores} qtys={avail.data.items?.[l.itemId]} unit={l.unit} chosen={stores[l.id]} /></div> : <span className="text-muted">{l.storeName ?? '—'}</span>}</td>
                 <td className="px-4 py-3 text-right tabular">{num(l.requestedQty)}</td>
                 <td className="px-4 py-3 text-right tabular">{pending && r.can?.approve ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={qtys[l.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: e.target.value })} /> : l.approvedQty === null ? '—' : <>{num(l.approvedQty)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={l.closedReason ? `Not needed: ${l.closedReason}` : 'Not needed'}>{num(l.closedQty)} closed</span>}</>}</td>

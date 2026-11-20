@@ -198,6 +198,9 @@ const chargesIn = (cs: any[] = []): Charge[] => cs.map((c) => ({ type: c.type, a
 const chargesOut = (cs: Charge[]) => cs.filter((c) => +c.amount > 0).map((c) => ({ type: c.type, amount: +c.amount, note: c.note.trim() || undefined }));
 
 /** Delivery, insurance... on a purchase order: spread over its items by value into their received cost. */
+/** round off is a paisa-level adjustment to a whole amount: less than 1 either way */
+const roundOk = (v: string) => !v.trim() || (Number.isFinite(+v) && Math.abs(+v) < 1);
+
 function ChargesEditor({ value, onChange, roundOff, onRoundOff, base, help, deduct }: { value: Charge[]; onChange: (v: Charge[]) => void; roundOff: string; onRoundOff: (v: string) => void; base: number; help?: string; deduct?: boolean }) {
   // on a return the charges come off the amount (the returner bears them); on an order they add to it
   const before = base + (deduct ? -1 : 1) * chargesOut(value).reduce((a, c) => a + c.amount, 0);
@@ -216,9 +219,10 @@ function ChargesEditor({ value, onChange, roundOff, onRoundOff, base, help, dedu
       <Button size="sm" variant="outline" onClick={() => onChange([...value, { type: 'delivery', amount: '', note: '' }])}><Plus />Add charge</Button>
       <div className="flex items-center gap-2 pt-1">
         <span className="w-44 text-sm text-muted">Round off</span>
-        <Input className="w-32 text-right" type="number" step="any" placeholder="e.g. -0.40" value={roundOff} onChange={(e) => onRoundOff(e.target.value)} />
+        <Input className="w-32 text-right" type="number" step="0.01" min="-0.99" max="0.99" placeholder="e.g. -0.40" aria-invalid={!roundOk(roundOff)} value={roundOff} onChange={(e) => onRoundOff(e.target.value)} />
         <Button size="sm" variant="ghost" disabled={Math.abs(nearest) < 0.005} onClick={() => onRoundOff(String(+nearest.toFixed(2)))}>Round to {money(Math.round(before))}</Button>
       </div>
+      {!roundOk(roundOff) && <p className="text-xs text-bad">Round off must be less than 1 either way (e.g. -0.40 or 0.60).</p>}
       {help ? <p className="text-xs text-muted">{help}</p> : <p className="text-xs text-muted">Item prices are taken as GST-inclusive. Charges are shared over the items by value and added to their cost when received, so every project or deliverable that uses them carries its share. Round off only changes the amount payable, not the stock cost.</p>}
     </div>
   );
@@ -245,7 +249,7 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const total = goods + extra + round;
   const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), roundOff: round || undefined, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{(extra > 0 || round !== 0) && <>Goods {money(goods)}{extra > 0 && <> + charges {money(extra)}</>}{round !== 0 && <> {round > 0 ? '+' : '−'} round off {money(Math.abs(round))}</>} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length} onClick={() => m.mutate()}>Create PO</Button></>}>
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{(extra > 0 || round !== 0) && <>Goods {money(goods)}{extra > 0 && <> + charges {money(extra)}</>}{round !== 0 && <> {round > 0 ? '+' : '−'} round off {money(Math.abs(round))}</>} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length || !roundOk(roundOff)} onClick={() => m.mutate()}>Create PO</Button></>}>
       <div className="space-y-4">
         <Field label="Vendor"><Combobox value={vendorId} onChange={(v) => { setVendorId(v); setPicked(new Set()); }} options={(vendors.data ?? []).filter((v) => v.active).map((v) => ({ value: v.id, label: v.name }))} placeholder="Choose vendor" /></Field>
         {vendorId && (!allocs?.length ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">No allocated quotes for this vendor yet. Allocate quotes on a purchase request first.</p> : (
@@ -340,11 +344,12 @@ export function VendorsPage() {
 }
 
 // ----------------------------------------------------------------------------- PO detail (printable)
+const RETURN_STATUS: Record<string, { label: string; tone: 'warn' | 'ok' | 'bad' | 'neutral' }> = { pending: { label: 'Waiting for approval', tone: 'warn' }, approved: { label: 'Approved', tone: 'ok' }, rejected: { label: 'Rejected', tone: 'bad' }, cancelled: { label: 'Withdrawn', tone: 'neutral' }, reversed: { label: 'Undone', tone: 'neutral' } };
 const RETURN_MODE_LABEL: Record<string, string> = { replace: 'To be replaced', reorder: 'Credited · order again', not_needed: 'Credited · not needed' };
 
 export function PoDetail() {
   const { id } = useParams();
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const { data: po } = useQuery({ queryKey: ['po', id], queryFn: () => api.get(`/procurement/orders/${id}`) });
@@ -382,7 +387,14 @@ export function PoDetail() {
   const receive = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/receive`, { invoiceNo: invoiceNo || undefined, lines: Object.entries(recv!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }), onSuccess: () => { toast.success('Goods received into stock'); setRecv(null); refresh(); }, onError: (e) => toast.error(e) });
   const returnGoods = useMutation({
     mutationFn: () => api.post(`/procurement/orders/${id}/return`, { mode: retMode, reason: retReason.trim(), note: retNote.trim() || undefined, charges: chargesOut(retCharges), roundOff: +retRound || undefined, lines: Object.entries(ret!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }),
-    onSuccess: () => { toast.success('Goods returned to the vendor', retMode === 'replace' ? 'They are due on this order again.' : retMode === 'reorder' ? 'Credited; the quantity is open on the purchase request to order again.' : 'Credited; the quantity is no longer being bought.'); setRet(null); refresh(); },
+    onSuccess: () => { toast.success('Return requested', 'Nothing moves until it is approved.'); setRet(null); refresh(); },
+    onError: (e) => toast.error(e),
+  });
+  const [deciding, setDeciding] = useState<{ r: any; kind: 'reject' | 'reverse' } | null>(null);
+  const [decideWhy, setDecideWhy] = useState('');
+  const decide = useMutation({
+    mutationFn: ({ r, kind, reason }: { r: any; kind: 'approve' | 'reject' | 'cancel' | 'reverse'; reason?: string }) => api.post(`/procurement/orders/${id}/returns/${r.id}/${kind}`, reason ? { reason } : {}),
+    onSuccess: (_d, v) => { toast.success({ approve: 'Return approved - the goods are out of stock', reject: 'Return rejected', cancel: 'Return withdrawn', reverse: 'Return undone - the goods are back in stock' }[v.kind]); setDeciding(null); refresh(); qc.invalidateQueries({ queryKey: ['stock'] }); },
     onError: (e) => toast.error(e),
   });
   const saveRetCharges = useMutation({
@@ -395,10 +407,11 @@ export function PoDetail() {
   const canEditCharges = !['cancelled', 'fully_received', 'closed'].includes(po.status) && can('procurement.approve', 'procurement.order');
   const canCloseLines = open && can('procurement.approve', 'procurement.order');
   const closedValue = po.lines.reduce((a: number, l: any) => a + (l.closedQty ?? 0) * l.unitPrice, 0) - (po.creditTotal ?? 0);
-  const canReturn = po.lines.some((l: any) => l.held > 0) && can('procurement.receive', 'procurement.approve', 'procurement.order');
+  const canReturn = po.lines.some((l: any) => l.returnable > 0) && can('procurement.receive', 'procurement.approve', 'procurement.approve_return', 'procurement.order');
+  const canApproveReturns = can('procurement.approve_return', 'procurement.approve');
   const retLines = ret ? po.lines.filter((l: any) => +ret[l.id] > 0) : [];
   const retValue = retLines.reduce((a: number, l: any) => a + +ret![l.id] * l.unitPrice, 0);
-  const retBad = retLines.some((l: any) => +ret![l.id] > l.held + 1e-9);
+  const retBad = retLines.some((l: any) => +ret![l.id] > l.returnable + 1e-9);
   const retChargeSum = chargesOut(retCharges).reduce((a, c) => a + c.amount, 0);
   const retCredit = (retMode === 'replace' ? 0 : retValue) - retChargeSum + (+retRound || 0);
   const owed = (n: number) => (n < -0.005 ? `${money(-n)} payable to vendor` : `${money(n)} owed back`);
@@ -457,12 +470,19 @@ export function PoDetail() {
         </Card>
         {po.returns?.length > 0 && <Card className="p-5"><p className="mb-3 text-sm font-semibold">Returns to vendor</p>
           <ul className="divide-y text-sm">{po.returns.map((r: any) => <li key={r.id ?? r.number} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
-            <div className="min-w-0"><p className="font-medium">Return {r.number} · {r.lines.map((x: any) => `${num(x.qty)} ${x.unit} ${x.itemName}`).join(', ')}</p>
-              <p className="text-xs text-muted">{r.reason}{r.note ? ` · ${r.note}` : ''} · {r.returnedByName ?? '—'} · {fmtDateTime(r.returnedAt)}</p></div>
-            <div className="text-right"><Badge>{RETURN_MODE_LABEL[r.mode] ?? r.mode}</Badge>
+            <div className="min-w-0"><p className={`font-medium ${['rejected', 'cancelled', 'reversed'].includes(r.status) ? 'text-muted line-through' : ''}`}>Return {r.number} · {r.lines.map((x: any) => `${num(x.qty)} ${x.unit} ${x.itemName}`).join(', ')}</p>
+              <p className="text-xs text-muted">{r.reason}{r.note ? ` · ${r.note}` : ''} · asked by {r.returnedByName ?? '—'} · {fmtDateTime(r.returnedAt)}</p>
+              {r.decidedByName && <p className="text-xs text-muted">{RETURN_STATUS[r.status]?.label ?? r.status} by {r.decidedByName} · {fmtDateTime(r.decidedAt)}{r.rejectionReason ? ` · ${r.rejectionReason}` : ''}</p>}
+              {r.status === 'reversed' && <p className="text-xs text-muted">Undone by {r.reversedByName ?? '—'} · {fmtDateTime(r.reversedAt)} · {r.reversalReason}</p>}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {r.status === 'pending' && canApproveReturns && <><Button size="sm" loading={decide.isPending && decide.variables?.r.id === r.id && decide.variables?.kind === 'approve'} onClick={() => decide.mutate({ r, kind: 'approve' })}><Check />Approve</Button><Button size="sm" variant="outline" onClick={() => { setDeciding({ r, kind: 'reject' }); setDecideWhy(''); }}>Reject</Button></>}
+                {r.status === 'pending' && (canApproveReturns || r.returnedBy === me?.user.id) && <Button size="sm" variant="ghost" onClick={() => decide.mutate({ r, kind: 'cancel' })}>Withdraw</Button>}
+                {r.status === 'approved' && canApproveReturns && <Button size="sm" variant="ghost" onClick={() => { setDeciding({ r, kind: 'reverse' }); setDecideWhy(''); }}><Undo2 />Undo return</Button>}
+              </div></div>
+            <div className="text-right"><span className="flex justify-end gap-1"><Badge tone={RETURN_STATUS[r.status]?.tone ?? 'neutral'} dot>{RETURN_STATUS[r.status]?.label ?? r.status}</Badge><Badge>{RETURN_MODE_LABEL[r.mode] ?? r.mode}</Badge></span>
               <p className="mt-1 text-xs tabular text-muted">{r.mode === 'replace' ? `goods ${money(r.value)} to be replaced` : `goods ${money(r.value)}`}{(r.charges ?? []).map((c: any) => ` − ${(CHARGE_LABEL[c.type] ?? c.type).toLowerCase()} ${money(c.amount)}`).join('')}{r.roundOff ? ` ${r.roundOff > 0 ? '+' : '−'} round off ${money(Math.abs(r.roundOff))}` : ''}</p>
-              <p className="text-sm font-medium tabular">{owed(r.credit ?? 0)}</p>
-              {canEditReturns && <button type="button" className="ml-auto mt-1 flex items-center gap-1 text-xs text-brand hover:underline" onClick={() => { setEditRet(r); setEditRetCharges(chargesIn(r.charges)); setEditRetRound(r.roundOff ? String(r.roundOff) : ''); setEditRetReason(''); }}><Pencil className="h-3 w-3" />{r.charges?.length ? 'Change charges' : 'Add charges'}</button>}</div>
+              <p className="text-sm font-medium tabular">{r.status === 'pending' ? `${owed(r.credit ?? 0)} once approved` : r.status === 'approved' ? owed(r.credit ?? 0) : <span className="text-muted">nothing owed</span>}</p>
+              {canEditReturns && ['pending', 'approved'].includes(r.status) && <button type="button" className="ml-auto mt-1 flex items-center gap-1 text-xs text-brand hover:underline" onClick={() => { setEditRet(r); setEditRetCharges(chargesIn(r.charges)); setEditRetRound(r.roundOff ? String(r.roundOff) : ''); setEditRetReason(''); }}><Pencil className="h-3 w-3" />{r.charges?.length ? 'Change charges' : 'Add charges'}</button>}</div>
           </li>)}</ul></Card>}
         {po.attachments?.length > 0 && <Card className="p-5"><p className="mb-2 text-sm font-semibold">Attachments</p><ul className="text-sm text-muted">{po.attachments.map((a: any) => <li key={a.key}>{a.name}</li>)}</ul></Card>}
         <Card className="p-5"><p className="mb-4 text-sm font-semibold">History</p>
@@ -470,7 +490,7 @@ export function PoDetail() {
         </Card>
       </div>
       <Modal open={!!editCharges} onOpenChange={(o) => !o && setEditCharges(null)} title="Flat charges and round off" description={`${po.poNumber}: delivery, insurance and similar. They are spread over the items by value into the cost of what is received.`}
-        footer={<><Button variant="ghost" onClick={() => setEditCharges(null)}>Back</Button><Button loading={saveCharges.isPending} onClick={() => saveCharges.mutate()}>Save charges</Button></>}>
+        footer={<><Button variant="ghost" onClick={() => setEditCharges(null)}>Back</Button><Button loading={saveCharges.isPending} disabled={!roundOk(editRound)} onClick={() => saveCharges.mutate()}>Save charges</Button></>}>
         <div className="space-y-4 text-sm">
           {editCharges && <ChargesEditor value={editCharges} onChange={setEditCharges} roundOff={editRound} onRoundOff={setEditRound} base={po.goodsTotal} />}
           {po.status !== 'pending_approval' && <Field label="Reason" hint="Required: the order is already approved"><Textarea rows={2} value={chargeReason} onChange={(ev) => setChargeReason(ev.target.value)} /></Field>}
@@ -495,13 +515,13 @@ export function PoDetail() {
           <p className="text-xs text-muted">Stock and costs do not change - nothing closed was received.</p>
         </div>
       </Modal>
-      <Modal open={!!ret} onOpenChange={(o) => !o && setRet(null)} title="Return goods to the vendor" description={`${po.poNumber}: send back any part of what was received from ${v.name ?? 'the vendor'}. The goods leave ${po.deliverToName ?? 'the store'} at what they cost.`}
-        footer={<><Button variant="ghost" onClick={() => setRet(null)}>Back</Button><Button loading={returnGoods.isPending} disabled={!retLines.length || retBad || !retReason.trim()} onClick={() => returnGoods.mutate()}><PackageX />Return{retLines.length ? ` · ${owed(retCredit)}` : ''}</Button></>}>
+      <Modal open={!!ret} onOpenChange={(o) => !o && setRet(null)} title="Return goods to the vendor" description={`${po.poNumber}: send back any part of what was received from ${v.name ?? 'the vendor'}. Nothing moves until someone who approves returns to vendor approves it; then the goods leave ${po.deliverToName ?? 'the store'} at what they cost.`}
+        footer={<><Button variant="ghost" onClick={() => setRet(null)}>Back</Button><Button loading={returnGoods.isPending} disabled={!retLines.length || retBad || !retReason.trim() || !roundOk(retRound)} onClick={() => returnGoods.mutate()}><PackageX />Request return{retLines.length ? ` · ${owed(retCredit)}` : ''}</Button></>}>
         {ret && <div className="space-y-4 text-sm">
           <table className="w-full"><thead className="text-left text-xs uppercase text-muted"><tr><th className="py-1.5">Item</th><th className="py-1.5 text-right">Held</th><th className="py-1.5 text-right">Return</th></tr></thead>
             <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2"><span className="font-medium">{l.itemName}</span><span className="block text-xs text-muted">{money(l.unitPrice)} / {l.unit}</span></td>
-              <td className="py-2 text-right tabular">{num(l.held)} {l.unit}</td>
-              <td className="py-2 text-right">{l.held > 0 ? <><Input className="ml-auto h-8 w-24 text-right" type="number" min="0" max={l.held} step="any" aria-label={`Return ${l.itemName}`} value={ret[l.id]} onChange={(ev) => setRet({ ...ret, [l.id]: ev.target.value })} />{+ret[l.id] > l.held + 1e-9 && <span className="text-xs text-bad">max {num(l.held)}</span>}</> : <span className="text-xs text-muted">Nothing held</span>}</td></tr>)}</tbody></table>
+              <td className="py-2 text-right tabular">{num(l.held)} {l.unit}{l.returnable < l.held - 1e-9 && <span className="block text-xs text-muted">{num(l.held - l.returnable)} on a pending return</span>}</td>
+              <td className="py-2 text-right">{l.returnable > 0 ? <><Input className="ml-auto h-8 w-24 text-right" type="number" min="0" max={l.returnable} step="any" aria-label={`Return ${l.itemName}`} value={ret[l.id]} onChange={(ev) => setRet({ ...ret, [l.id]: ev.target.value })} />{+ret[l.id] > l.returnable + 1e-9 && <span className="text-xs text-bad">max {num(l.returnable)}</span>}</> : <span className="text-xs text-muted">Nothing to return</span>}</td></tr>)}</tbody></table>
           <div className="grid gap-2" role="radiogroup" aria-label="What the vendor does">
             {([
               ['replace', Repeat, 'Vendor replaces them', 'Due on this order again - receive the replacement as usual. Nothing is credited.'],
@@ -522,11 +542,16 @@ export function PoDetail() {
           <Field label="Note"><Input value={retNote} placeholder="e.g. debit note / gate pass no." onChange={(ev) => setRetNote(ev.target.value)} /></Field>
         </div>}
       </Modal>
+      <Modal open={!!deciding} onOpenChange={(o) => !o && setDeciding(null)} title={deciding ? `${deciding.kind === 'reject' ? 'Reject' : 'Undo'} return ${deciding.r.number}` : ''}
+        description={deciding?.kind === 'reverse' ? 'The goods come back into the store at the cost they left at; the order, the purchase request and what is owed back are restored. Not possible once a replacement has arrived or the quantity was ordered again elsewhere.' : 'Nothing goes back to the vendor.'}
+        footer={<><Button variant="ghost" onClick={() => setDeciding(null)}>Back</Button><Button loading={decide.isPending} disabled={deciding?.kind === 'reverse' && !decideWhy.trim()} onClick={() => deciding && decide.mutate({ r: deciding.r, kind: deciding.kind, reason: decideWhy.trim() || undefined })}>{deciding?.kind === 'reverse' ? <><Undo2 />Undo return</> : 'Reject'}</Button></>}>
+        <Field label="Reason" hint={deciding?.kind === 'reverse' ? 'Required' : undefined}><Textarea rows={2} value={decideWhy} onChange={(ev) => setDecideWhy(ev.target.value)} /></Field>
+      </Modal>
       <Modal open={!!editRet} onOpenChange={(o) => !o && setEditRet(null)} title={editRet ? `Return ${editRet.number}: charges and round off` : ''} description="Return charges are borne by us and come off what the vendor credits (on a replacement they add to what we pay). The round off adjusts the result."
-        footer={<><Button variant="ghost" onClick={() => setEditRet(null)}>Back</Button><Button loading={saveRetCharges.isPending} disabled={!editRetReason.trim()} onClick={() => saveRetCharges.mutate()}>Save charges</Button></>}>
+        footer={<><Button variant="ghost" onClick={() => setEditRet(null)}>Back</Button><Button loading={saveRetCharges.isPending} disabled={(editRet?.status === 'approved' && !editRetReason.trim()) || !roundOk(editRetRound)} onClick={() => saveRetCharges.mutate()}>Save charges</Button></>}>
         {editRet && <div className="space-y-4 text-sm">
           <ChargesEditor value={editRetCharges} onChange={setEditRetCharges} roundOff={editRetRound} onRoundOff={setEditRetRound} deduct base={editRet.mode === 'replace' ? 0 : editRet.value} help="Stock cost does not change." />
-          <Field label="Reason" hint="Required"><Textarea rows={2} value={editRetReason} placeholder="e.g. transporter's bill received" onChange={(ev) => setEditRetReason(ev.target.value)} /></Field>
+          <Field label="Reason" hint={editRet.status === 'approved' ? 'Required: the return is approved' : undefined}><Textarea rows={2} value={editRetReason} placeholder="e.g. transporter's bill received" onChange={(ev) => setEditRetReason(ev.target.value)} /></Field>
         </div>}
       </Modal>
     </>

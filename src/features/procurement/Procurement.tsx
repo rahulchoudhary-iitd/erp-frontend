@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Check, FileText, Pencil, Plus, RotateCcw, Search, Trash2, Undo2, X } from 'lucide-react';
+import { Ban, Check, FileText, PackageX, Pencil, Plus, Repeat, RotateCcw, Search, Trash2, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -198,8 +198,9 @@ const chargesIn = (cs: any[] = []): Charge[] => cs.map((c) => ({ type: c.type, a
 const chargesOut = (cs: Charge[]) => cs.filter((c) => +c.amount > 0).map((c) => ({ type: c.type, amount: +c.amount, note: c.note.trim() || undefined }));
 
 /** Delivery, insurance... on a purchase order: spread over its items by value into their received cost. */
-function ChargesEditor({ value, onChange, roundOff, onRoundOff, base }: { value: Charge[]; onChange: (v: Charge[]) => void; roundOff: string; onRoundOff: (v: string) => void; base: number }) {
-  const before = base + chargesOut(value).reduce((a, c) => a + c.amount, 0);
+function ChargesEditor({ value, onChange, roundOff, onRoundOff, base, help, deduct }: { value: Charge[]; onChange: (v: Charge[]) => void; roundOff: string; onRoundOff: (v: string) => void; base: number; help?: string; deduct?: boolean }) {
+  // on a return the charges come off the amount (the returner bears them); on an order they add to it
+  const before = base + (deduct ? -1 : 1) * chargesOut(value).reduce((a, c) => a + c.amount, 0);
   const nearest = Math.round(before) - before;
   const set = (i: number, p: Partial<Charge>) => onChange(value.map((c, j) => (j === i ? { ...c, ...p } : c)));
   return (
@@ -218,7 +219,7 @@ function ChargesEditor({ value, onChange, roundOff, onRoundOff, base }: { value:
         <Input className="w-32 text-right" type="number" step="any" placeholder="e.g. -0.40" value={roundOff} onChange={(e) => onRoundOff(e.target.value)} />
         <Button size="sm" variant="ghost" disabled={Math.abs(nearest) < 0.005} onClick={() => onRoundOff(String(+nearest.toFixed(2)))}>Round to {money(Math.round(before))}</Button>
       </div>
-      <p className="text-xs text-muted">Item prices are taken as GST-inclusive. Charges are shared over the items by value and added to their cost when received, so every project or deliverable that uses them carries its share. Round off only changes the amount payable, not the stock cost.</p>
+      {help ? <p className="text-xs text-muted">{help}</p> : <p className="text-xs text-muted">Item prices are taken as GST-inclusive. Charges are shared over the items by value and added to their cost when received, so every project or deliverable that uses them carries its share. Round off only changes the amount payable, not the stock cost.</p>}
     </div>
   );
 }
@@ -299,7 +300,7 @@ function OrdersTab() {
           { header: 'Created by', accessorKey: 'createdByName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div className="text-sm"><p>{r.createdByName ?? '—'}</p><p className="text-xs text-muted">{fmtDateTime(r.createdAt)}</p></div> },
           { header: 'Approved by', accessorKey: 'approvedByName', enableSorting: false, cell: ({ row: { original: r } }: any) => r.approvedByName ? <div className="text-sm"><p>{r.approvedByName}</p><p className="text-xs text-muted">{fmtDateTime(r.approvedAt)}</p></div> : <span className="text-muted">{r.status === 'cancelled' ? `Cancelled${r.cancelledByName ? ` by ${r.cancelledByName}` : ''}` : '—'}</span> },
           { header: 'Expected', accessorKey: 'expectedDate', cell: ({ getValue }: any) => <span className="text-muted">{fmtDate(getValue())}</span> },
-          { header: 'Received', id: 'rcv', enableSorting: false, cell: ({ row: { original: r } }: any) => { const q = r.lines.reduce((a: number, l: any) => a + l.qty - (l.closedQty ?? 0), 0); const g = r.lines.reduce((a: number, l: any) => a + l.receivedQty, 0); return <span className="tabular text-muted">{q ? Math.round((g / q) * 100) : 0}%</span>; } },
+          { header: 'Received', id: 'rcv', enableSorting: false, cell: ({ row: { original: r } }: any) => { const q = r.lines.reduce((a: number, l: any) => a + l.qty - (l.closedQty ?? 0), 0); const g = r.lines.reduce((a: number, l: any) => a + l.receivedQty - (l.returnedQty ?? 0), 0); return <span className="tabular text-muted">{q ? Math.round((g / q) * 100) : 0}%</span>; } },
           { header: 'Total', accessorKey: 'totalAmount', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular font-medium">{money(getValue())}</span> },
         ] as any} />
       <NewPo open={creating} onClose={() => setCreating(false)} />
@@ -339,6 +340,8 @@ export function VendorsPage() {
 }
 
 // ----------------------------------------------------------------------------- PO detail (printable)
+const RETURN_MODE_LABEL: Record<string, string> = { replace: 'To be replaced', reorder: 'Credited · order again', not_needed: 'Credited · not needed' };
+
 export function PoDetail() {
   const { id } = useParams();
   const { can } = useAuth();
@@ -353,6 +356,16 @@ export function PoDetail() {
   const [editCharges, setEditCharges] = useState<Charge[] | null>(null);
   const [chargeReason, setChargeReason] = useState('');
   const [editRound, setEditRound] = useState('');
+  const [ret, setRet] = useState<Record<string, string> | null>(null);
+  const [retMode, setRetMode] = useState<'replace' | 'reorder' | 'not_needed'>('replace');
+  const [retReason, setRetReason] = useState('');
+  const [retNote, setRetNote] = useState('');
+  const [retCharges, setRetCharges] = useState<Charge[]>([]);
+  const [retRound, setRetRound] = useState('');
+  const [editRet, setEditRet] = useState<any | null>(null);
+  const [editRetCharges, setEditRetCharges] = useState<Charge[]>([]);
+  const [editRetRound, setEditRetRound] = useState('');
+  const [editRetReason, setEditRetReason] = useState('');
   const refresh = () => { qc.invalidateQueries({ queryKey: ['po'] }); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['pr'] }); qc.invalidateQueries({ queryKey: ['mreq'] }); };
   const closeLine = useMutation({
     mutationFn: () => api.post(`/procurement/orders/${id}/lines/${closing.id}/close`, { mode: closeMode, reason: closeReason.trim() || undefined }),
@@ -367,11 +380,29 @@ export function PoDetail() {
   const approve = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/approve`), onSuccess: () => { toast.success('Approved'); refresh(); }, onError: (e) => toast.error(e) });
   const cancel = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/cancel`, {}), onSuccess: refresh, onError: (e) => toast.error(e) });
   const receive = useMutation({ mutationFn: () => api.post(`/procurement/orders/${id}/receive`, { invoiceNo: invoiceNo || undefined, lines: Object.entries(recv!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }), onSuccess: () => { toast.success('Goods received into stock'); setRecv(null); refresh(); }, onError: (e) => toast.error(e) });
+  const returnGoods = useMutation({
+    mutationFn: () => api.post(`/procurement/orders/${id}/return`, { mode: retMode, reason: retReason.trim(), note: retNote.trim() || undefined, charges: chargesOut(retCharges), roundOff: +retRound || undefined, lines: Object.entries(ret!).filter(([, q]) => +q > 0).map(([lineId, qty]) => ({ lineId, qty: +qty })) }),
+    onSuccess: () => { toast.success('Goods returned to the vendor', retMode === 'replace' ? 'They are due on this order again.' : retMode === 'reorder' ? 'Credited; the quantity is open on the purchase request to order again.' : 'Credited; the quantity is no longer being bought.'); setRet(null); refresh(); },
+    onError: (e) => toast.error(e),
+  });
+  const saveRetCharges = useMutation({
+    mutationFn: () => api.put(`/procurement/orders/${id}/returns/${editRet.id}/charges`, { charges: chargesOut(editRetCharges), roundOff: +editRetRound || 0, reason: editRetReason.trim() }),
+    onSuccess: () => { toast.success('Return charges saved'); setEditRet(null); refresh(); },
+    onError: (e) => toast.error(e),
+  });
   if (!po) return <Skeleton className="h-96" />;
   const open = po.status === 'approved' || po.status === 'partially_received';
   const canEditCharges = !['cancelled', 'fully_received', 'closed'].includes(po.status) && can('procurement.approve', 'procurement.order');
   const canCloseLines = open && can('procurement.approve', 'procurement.order');
-  const closedValue = po.lines.reduce((a: number, l: any) => a + (l.closedQty ?? 0) * l.unitPrice, 0);
+  const closedValue = po.lines.reduce((a: number, l: any) => a + (l.closedQty ?? 0) * l.unitPrice, 0) - (po.creditTotal ?? 0);
+  const canReturn = po.lines.some((l: any) => l.held > 0) && can('procurement.receive', 'procurement.approve', 'procurement.order');
+  const retLines = ret ? po.lines.filter((l: any) => +ret[l.id] > 0) : [];
+  const retValue = retLines.reduce((a: number, l: any) => a + +ret![l.id] * l.unitPrice, 0);
+  const retBad = retLines.some((l: any) => +ret![l.id] > l.held + 1e-9);
+  const retChargeSum = chargesOut(retCharges).reduce((a, c) => a + c.amount, 0);
+  const retCredit = (retMode === 'replace' ? 0 : retValue) - retChargeSum + (+retRound || 0);
+  const owed = (n: number) => (n < -0.005 ? `${money(-n)} payable to vendor` : `${money(n)} owed back`);
+  const canEditReturns = can('procurement.approve', 'procurement.order');
   const v = po.vendorSnapshot ?? {}; const e = po.enterpriseSnapshot ?? {};
   return (
     <>
@@ -379,19 +410,24 @@ export function PoDetail() {
         actions={<><Button variant="outline" onClick={() => window.print()}><FileText />Print</Button>
           {po.status === 'pending_approval' && can('procurement.approve') && <Button loading={approve.isPending} onClick={() => approve.mutate()}><Check />Approve</Button>}
           {['pending_approval', 'approved'].includes(po.status) && can('procurement.approve', 'procurement.order') && <Button variant="outline" className="text-bad" onClick={() => cancel.mutate()}>Cancel PO</Button>}
+          {canReturn && !recv && <Button variant="outline" onClick={() => { setRet(Object.fromEntries(po.lines.map((l: any) => [l.id, '']))); setRetMode('replace'); setRetReason(''); setRetNote(''); setRetCharges([]); setRetRound(''); }}><PackageX />Return to vendor</Button>}
           {open && can('procurement.receive') && !recv && <Button onClick={() => setRecv(Object.fromEntries(po.lines.map((l: any) => [l.id, String(l.pending)])))}>Receive goods</Button>}</>} /></div>
       <Card className="mx-auto max-w-4xl p-8 print:border-0 print:shadow-none">
         <div className="flex justify-between"><div><p className="text-xl font-semibold">{e.name}</p><p className="whitespace-pre-line text-sm text-muted">{e.address}</p></div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">PURCHASE ORDER</p><p className="text-sm text-muted">{po.poNumber} · {fmtDate(po.createdAt)}</p></div></div>
         <div className="mt-6 grid gap-6 sm:grid-cols-2"><div><p className="text-xs font-semibold uppercase text-muted">Vendor</p><p className="font-medium">{v.name}</p><p className="whitespace-pre-line text-sm text-muted">{v.address}</p>{v.gstNumber && <p className="text-sm text-muted">GST {v.gstNumber}</p>}</div><div><p className="text-xs font-semibold uppercase text-muted">Deliver to</p><p className="font-medium">{po.deliverToName}</p>{po.expectedDate && <p className="text-sm text-muted">Expected {fmtDate(po.expectedDate)}</p>}</div></div>
         <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Item</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th><th className="py-2 text-right">Amount</th>{recv && <th className="py-2 text-right print:hidden">Receive now</th>}<th className="py-2 text-right print:hidden">Received</th></tr></thead>
-          <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden">{l.pending > 0 ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /> : <span className="text-xs text-muted">{l.status === 'closed' ? 'Closed' : 'Done'}</span>}</td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.receivedQty)}</td></tr>)}</tbody>
+          <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.unitPrice)}</td><td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden">{l.pending > 0 ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /> : <span className="text-xs text-muted">{l.status === 'closed' ? 'Closed' : 'Done'}</span>}</td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.held)}</td></tr>)}</tbody>
           <tfoot>
             {((po.charges?.length ?? 0) > 0 || po.roundOff) && <>
               <tr className="border-t"><td colSpan={3} className="py-2 text-right text-muted">Goods</td><td className="py-2 text-right tabular">{money(po.goodsTotal)}</td></tr>
               {po.charges.map((c: any) => <tr key={c.id}><td colSpan={3} className="py-1 text-right text-muted">{CHARGE_LABEL[c.type] ?? c.type}{c.note ? ` (${c.note})` : ''}</td><td className="py-1 text-right tabular">{money(c.amount)}</td></tr>)}
               {!!po.roundOff && <tr><td colSpan={3} className="py-1 text-right text-muted">Round off</td><td className="py-1 text-right tabular">{po.roundOff < 0 ? '−' : ''}{money(Math.abs(po.roundOff))}</td></tr>}
             </>}
-            <tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr></tfoot></table>
+            <tr className="border-t"><td colSpan={3} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr>
+            {Math.abs(po.creditTotal ?? 0) > 0.005 && <>
+              <tr className="print:hidden"><td colSpan={3} className="py-1 text-right text-muted">Returns (net of return charges)</td><td className="py-1 text-right tabular">{po.creditTotal > 0 ? '−' : '+'}{money(Math.abs(po.creditTotal))}</td></tr>
+              <tr className="print:hidden"><td colSpan={3} className="py-2 text-right font-semibold">Payable</td><td className="py-2 text-right font-semibold tabular">{money(po.payable)}</td></tr>
+            </>}</tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
       </Card>
@@ -406,18 +442,28 @@ export function PoDetail() {
             <Fact label="Expected by">{po.expectedDate ? fmtDate(po.expectedDate) : '—'}</Fact>
             <Fact label="Order value">{money(po.totalAmount)}{(po.chargesTotal > 0 || !!po.roundOff) && <span className="block text-xs font-normal text-muted">goods {money(po.goodsTotal)}{po.chargesTotal > 0 && <> + charges {money(po.chargesTotal)}</>}{!!po.roundOff && <> {po.roundOff > 0 ? '+' : '−'} round off {money(Math.abs(po.roundOff))}</>}</span>}</Fact>
             <Fact label="Charges and round off">{po.chargesTotal > 0 ? <span>{money(po.chargesTotal)}<span className="block text-xs font-normal text-muted">{money(po.chargesBooked ?? 0)} in stock cost so far</span></span> : <span className="font-normal text-muted">None</span>}{canEditCharges && <button type="button" className="mt-1 flex items-center gap-1 text-xs font-normal text-brand hover:underline" onClick={() => { setEditCharges(chargesIn(po.charges)); setEditRound(po.roundOff ? String(po.roundOff) : ''); setChargeReason(''); }}><Pencil className="h-3 w-3" />{po.chargesTotal > 0 ? 'Change' : 'Add'}</button>}</Fact>
-            <Fact label="Received value">{money(po.lines.reduce((a: number, l: any) => a + l.receivedQty * l.unitPrice, 0))}</Fact>
+            <Fact label="Received value">{money(po.lines.reduce((a: number, l: any) => a + l.held * l.unitPrice, 0))}{po.returns?.length > 0 && <span className="block text-xs font-normal text-muted">net of returns</span>}</Fact>
             <Fact label="Still to receive">{money(po.lines.reduce((a: number, l: any) => a + l.pending * l.unitPrice, 0))}</Fact>
-            {closedValue > 0 && <Fact label="Closed, not received">{money(closedValue)}</Fact>}
+            {closedValue > 0.005 && <Fact label="Closed, not received">{money(closedValue)}</Fact>}
+            {po.returns?.length > 0 && Math.abs(po.creditTotal) > 0.005 && <Fact label="Returns">{po.creditTotal > 0 ? `${money(po.creditTotal)} owed back` : `${money(-po.creditTotal)} payable`}<span className="block text-xs font-normal text-muted">{po.returnChargesTotal > 0 ? `after ${money(po.returnChargesTotal)} return charges · ` : ''}payable {money(po.payable)}</span></Fact>}
             <Fact label="Last activity">{po.history?.length ? fmtDateTime(po.history[po.history.length - 1].at) : fmtDateTime(po.updatedAt)}</Fact>
           </div>
           {po.cancelReason && <p className="mt-4 rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Cancelled:</b> {po.cancelReason}</p>}
         </Card>
         <Card className="overflow-hidden">
           <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Item</th><th className="px-4 py-2.5">For</th><th className="px-4 py-2.5 text-right">Ordered</th><th className="px-4 py-2.5 text-right">Received</th><th className="px-4 py-2.5 text-right">Pending</th><th className="px-4 py-2.5">Status</th><th /></tr></thead>
-            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5">{l.origin ? <OriginRef o={l.origin} links /> : <span className="text-muted">Standalone</span>}<span className="block text-xs text-muted">PR #{l.prNumber ?? '—'}</span></td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.receivedQty)}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={[l.closedReason, l.closedByName && `by ${l.closedByName}`, l.closedAt && fmtDateTime(l.closedAt)].filter(Boolean).join(' · ')}>{num(l.closedQty)} closed · {l.closedMode === 'reorder' ? 'to reorder' : 'not needed'}</span>}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td>
+            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="px-4 py-2.5 font-medium">{l.itemName}</td><td className="px-4 py-2.5">{l.origin ? <OriginRef o={l.origin} links /> : <span className="text-muted">Standalone</span>}<span className="block text-xs text-muted">PR #{l.prNumber ?? '—'}</span></td><td className="px-4 py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="px-4 py-2.5 text-right tabular">{num(l.held)}{l.returnedQty > 0 && <span className="block text-xs text-muted">{num(l.returnedQty)} returned</span>}</td><td className="px-4 py-2.5 text-right tabular">{num(l.pending)}{l.closedQty > 0 && <span className="block text-xs text-muted" title={[l.closedReason, l.closedByName && `by ${l.closedByName}`, l.closedAt && fmtDateTime(l.closedAt)].filter(Boolean).join(' · ')}>{num(l.closedQty)} closed{l.closedMode ? ` · ${l.closedMode === 'reorder' ? 'to reorder' : 'not needed'}` : ''}</span>}</td><td className="px-4 py-2.5"><StatusBadge status={l.status} /></td>
               <td className="px-4 py-2.5 text-right">{canCloseLines && l.pending > 0 && <Button size="sm" variant="ghost" onClick={() => { setClosing(l); setCloseMode('reorder'); setCloseReason(''); }}><Ban />Close remaining</Button>}</td></tr>)}</tbody></table>
         </Card>
+        {po.returns?.length > 0 && <Card className="p-5"><p className="mb-3 text-sm font-semibold">Returns to vendor</p>
+          <ul className="divide-y text-sm">{po.returns.map((r: any) => <li key={r.id ?? r.number} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
+            <div className="min-w-0"><p className="font-medium">Return {r.number} · {r.lines.map((x: any) => `${num(x.qty)} ${x.unit} ${x.itemName}`).join(', ')}</p>
+              <p className="text-xs text-muted">{r.reason}{r.note ? ` · ${r.note}` : ''} · {r.returnedByName ?? '—'} · {fmtDateTime(r.returnedAt)}</p></div>
+            <div className="text-right"><Badge>{RETURN_MODE_LABEL[r.mode] ?? r.mode}</Badge>
+              <p className="mt-1 text-xs tabular text-muted">{r.mode === 'replace' ? `goods ${money(r.value)} to be replaced` : `goods ${money(r.value)}`}{(r.charges ?? []).map((c: any) => ` − ${(CHARGE_LABEL[c.type] ?? c.type).toLowerCase()} ${money(c.amount)}`).join('')}{r.roundOff ? ` ${r.roundOff > 0 ? '+' : '−'} round off ${money(Math.abs(r.roundOff))}` : ''}</p>
+              <p className="text-sm font-medium tabular">{owed(r.credit ?? 0)}</p>
+              {canEditReturns && <button type="button" className="ml-auto mt-1 flex items-center gap-1 text-xs text-brand hover:underline" onClick={() => { setEditRet(r); setEditRetCharges(chargesIn(r.charges)); setEditRetRound(r.roundOff ? String(r.roundOff) : ''); setEditRetReason(''); }}><Pencil className="h-3 w-3" />{r.charges?.length ? 'Change charges' : 'Add charges'}</button>}</div>
+          </li>)}</ul></Card>}
         {po.attachments?.length > 0 && <Card className="p-5"><p className="mb-2 text-sm font-semibold">Attachments</p><ul className="text-sm text-muted">{po.attachments.map((a: any) => <li key={a.key}>{a.name}</li>)}</ul></Card>}
         <Card className="p-5"><p className="mb-4 text-sm font-semibold">History</p>
           <Timeline items={po.history} />
@@ -448,6 +494,40 @@ export function PoDetail() {
           <Field label="Reason"><Textarea rows={2} value={closeReason} placeholder="e.g. vendor out of stock, design changed" onChange={(ev) => setCloseReason(ev.target.value)} /></Field>
           <p className="text-xs text-muted">Stock and costs do not change - nothing closed was received.</p>
         </div>
+      </Modal>
+      <Modal open={!!ret} onOpenChange={(o) => !o && setRet(null)} title="Return goods to the vendor" description={`${po.poNumber}: send back any part of what was received from ${v.name ?? 'the vendor'}. The goods leave ${po.deliverToName ?? 'the store'} at what they cost.`}
+        footer={<><Button variant="ghost" onClick={() => setRet(null)}>Back</Button><Button loading={returnGoods.isPending} disabled={!retLines.length || retBad || !retReason.trim()} onClick={() => returnGoods.mutate()}><PackageX />Return{retLines.length ? ` · ${owed(retCredit)}` : ''}</Button></>}>
+        {ret && <div className="space-y-4 text-sm">
+          <table className="w-full"><thead className="text-left text-xs uppercase text-muted"><tr><th className="py-1.5">Item</th><th className="py-1.5 text-right">Held</th><th className="py-1.5 text-right">Return</th></tr></thead>
+            <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2"><span className="font-medium">{l.itemName}</span><span className="block text-xs text-muted">{money(l.unitPrice)} / {l.unit}</span></td>
+              <td className="py-2 text-right tabular">{num(l.held)} {l.unit}</td>
+              <td className="py-2 text-right">{l.held > 0 ? <><Input className="ml-auto h-8 w-24 text-right" type="number" min="0" max={l.held} step="any" aria-label={`Return ${l.itemName}`} value={ret[l.id]} onChange={(ev) => setRet({ ...ret, [l.id]: ev.target.value })} />{+ret[l.id] > l.held + 1e-9 && <span className="text-xs text-bad">max {num(l.held)}</span>}</> : <span className="text-xs text-muted">Nothing held</span>}</td></tr>)}</tbody></table>
+          <div className="grid gap-2" role="radiogroup" aria-label="What the vendor does">
+            {([
+              ['replace', Repeat, 'Vendor replaces them', 'Due on this order again - receive the replacement as usual. Nothing is credited.'],
+              ['reorder', RotateCcw, 'Credited, order again', 'The vendor credits the value. The quantity goes back to the purchase request to order again, from this or another vendor.'],
+              ['not_needed', Ban, 'Credited, not needed', 'The vendor credits the value and the quantity is no longer bought. If it came from a material request, the store can issue from stock or the requester can close it.'],
+            ] as const).map(([m, I, title, help]) => (
+              <button key={m} type="button" role="radio" aria-checked={retMode === m} onClick={() => setRetMode(m)}
+                className={`flex gap-3 rounded-lg border p-3 text-left transition-colors ${retMode === m ? 'border-brand/40 bg-brand-soft/30' : 'hover:bg-surface-2'}`}>
+                <I className={`mt-0.5 h-4 w-4 shrink-0 ${retMode === m ? 'text-brand' : 'text-muted'}`} /><span><span className="block font-medium">{title}</span><span className="text-muted">{help}</span></span>
+              </button>
+            ))}
+          </div>
+          <div><p className="mb-2 font-medium">Return charges and round off</p>
+            <ChargesEditor value={retCharges} onChange={setRetCharges} roundOff={retRound} onRoundOff={setRetRound} deduct base={retMode === 'replace' ? 0 : retValue}
+              help={`Return freight, loading... are borne by us: ${retMode === 'replace' ? 'nothing is credited on a replacement, so they are added to what we pay the vendor' : 'the vendor deducts them from what it credits'}. They do not change stock cost, and the order's own charges are never credited back.`} />
+            {retLines.length > 0 && <p className="mt-2 text-right tabular">{retMode === 'replace' ? <span className="text-muted">goods {money(retValue)} to be replaced</span> : <>goods {money(retValue)}</>}{retChargeSum > 0 && <> − charges {money(retChargeSum)}</>}{!!+retRound && <> {+retRound > 0 ? '+' : '−'} round off {money(Math.abs(+retRound))}</>} = <b>{owed(retCredit)}</b></p>}</div>
+          <Field label="Reason" hint="Required"><Textarea rows={2} value={retReason} placeholder="e.g. damaged in transit, wrong size" onChange={(ev) => setRetReason(ev.target.value)} /></Field>
+          <Field label="Note"><Input value={retNote} placeholder="e.g. debit note / gate pass no." onChange={(ev) => setRetNote(ev.target.value)} /></Field>
+        </div>}
+      </Modal>
+      <Modal open={!!editRet} onOpenChange={(o) => !o && setEditRet(null)} title={editRet ? `Return ${editRet.number}: charges and round off` : ''} description="Return charges are borne by us and come off what the vendor credits (on a replacement they add to what we pay). The round off adjusts the result."
+        footer={<><Button variant="ghost" onClick={() => setEditRet(null)}>Back</Button><Button loading={saveRetCharges.isPending} disabled={!editRetReason.trim()} onClick={() => saveRetCharges.mutate()}>Save charges</Button></>}>
+        {editRet && <div className="space-y-4 text-sm">
+          <ChargesEditor value={editRetCharges} onChange={setEditRetCharges} roundOff={editRetRound} onRoundOff={setEditRetRound} deduct base={editRet.mode === 'replace' ? 0 : editRet.value} help="Stock cost does not change." />
+          <Field label="Reason" hint="Required"><Textarea rows={2} value={editRetReason} placeholder="e.g. transporter's bill received" onChange={(ev) => setEditRetReason(ev.target.value)} /></Field>
+        </div>}
       </Modal>
     </>
   );

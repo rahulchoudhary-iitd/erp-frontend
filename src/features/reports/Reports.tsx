@@ -18,6 +18,7 @@ import { downloadCsv } from '@/lib/csv';
 import { cn } from '@/lib/cn';
 import { useToast } from '@/lib/toast';
 import { useSearchParams } from 'react-router-dom';
+import { ToolsUsed } from '@/features/inventory/ToolsPage';
 
 const MONEY_COLS = /cost|amount|value|price|rate/i;
 
@@ -136,6 +137,7 @@ function ProjectCost() {
                   )}
                 </div>
               </Card>
+              {!!data.tools?.length && <ToolsUsed rows={data.tools} showDeliverable />}
               {!!items.length && <Card className="overflow-hidden"><div className="border-b px-4 py-3"><p className="text-sm font-semibold">All items across the project</p><p className="text-xs text-muted">The same item added up over every deliverable, biggest cost first.</p></div><MaterialsTable items={items} showUsedIn /></Card>}
             </>
           )}
@@ -174,6 +176,7 @@ function DeliverableCost() {
       <div className="grid gap-4 sm:grid-cols-3"><Stat label="Material" value={money(d.materialCost)} /><Stat label="Labour" value={money(d.laborCost)} /><Stat label="Total" value={money(d.totalCost)} /></div>
       <p className="text-sm font-semibold">{d.name} — materials</p>
       <TableView data={{ columns: ['Item', 'Issued', 'Returned', 'Wasted', 'Net value'], rows: data.materials.map((m: any) => [m.name, `${num(m.issuedQty)} ${m.unit}`, `${num(m.returnedQty)} ${m.unit}`, `${num(m.wastedQty)} ${m.unit}`, m.netValue]) }} />
+      {!!data.tools?.length && <ToolsUsed rows={data.tools} />}
       <p className="text-sm font-semibold">Labour by stage</p>
       <TableView data={{ columns: ['Stage', 'Hours', 'Labour cost'], rows: data.labourByStage.map((s: any) => [s.stage, s.hours, s.cost]) }} />
     </div>

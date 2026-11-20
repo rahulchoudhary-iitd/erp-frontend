@@ -15,15 +15,15 @@ export function ItemModal({ item, tree, onClose, onSaved, withOpening = true }: 
   const toast = useToast();
   const qc = useQueryClient();
   const isNew = item?.id === undefined;
-  const [f, setF] = useState<any>(() => ({ categoryId: item?.categoryId ?? '', name: item?.name ?? '', sku: item?.sku ?? '', unit: item?.unit ?? '', reorderLevel: item?.reorderLevel ?? '', description: item?.description ?? '' }));
+  const [f, setF] = useState<any>(() => ({ categoryId: item?.categoryId ?? '', name: item?.name ?? '', sku: item?.sku ?? '', unit: item?.unit ?? '', reorderLevel: item?.reorderLevel ?? '', description: item?.description ?? '', isTool: !!item?.isTool }));
   const cats = tree.flatMap((g) => g.categories.map((c: any) => ({ value: c.id, label: c.name, hint: g.name })));
   const { stores } = usePlants(isNew && withOpening);
   const [opening, setOpening] = useState<OpeningInput>({});
   const ob = openingLines(opening);
   const m = useMutation({
     mutationFn: () => isNew
-      ? api.post('/inventory/items', { categoryId: f.categoryId, name: f.name, sku: f.sku || undefined, unit: f.unit, description: f.description || undefined, reorderLevel: f.reorderLevel === '' ? undefined : +f.reorderLevel, openings: ob.lines.length ? ob.lines.map((l) => ({ locationId: l.storeId, qty: l.qty, unitCost: l.cost })) : undefined })
-      : api.patch(`/inventory/items/${item.id}`, { categoryId: f.categoryId, name: f.name, sku: f.sku, unit: f.unit, description: f.description, reorderLevel: f.reorderLevel === '' ? null : +f.reorderLevel }),
+      ? api.post('/inventory/items', { categoryId: f.categoryId, name: f.name, sku: f.sku || undefined, unit: f.unit, description: f.description || undefined, reorderLevel: f.reorderLevel === '' ? undefined : +f.reorderLevel, isTool: f.isTool || undefined, openings: ob.lines.length ? ob.lines.map((l) => ({ locationId: l.storeId, qty: l.qty, unitCost: l.cost })) : undefined })
+      : api.patch(`/inventory/items/${item.id}`, { categoryId: f.categoryId, name: f.name, sku: f.sku, unit: f.unit, description: f.description, reorderLevel: f.reorderLevel === '' ? null : +f.reorderLevel, isTool: f.isTool }),
     onSuccess: (saved: any) => { toast.success('Saved'); qc.invalidateQueries({ queryKey: ['stock'] }); qc.invalidateQueries({ queryKey: ['item-search'] }); onSaved?.(saved); onClose(); }, onError: (e) => toast.error(e),
   });
   return (
@@ -35,6 +35,7 @@ export function ItemModal({ item, tree, onClose, onSaved, withOpening = true }: 
         <Field label="SKU"><Input value={f.sku} onChange={(e) => setF({ ...f, sku: e.target.value })} /></Field>
         <Field label="Reorder level" hint="Flag as low below this quantity"><Input type="number" min="0" step="any" value={f.reorderLevel} onChange={(e) => setF({ ...f, reorderLevel: e.target.value })} /></Field>
         {isNew && withOpening && <OpeningBalances stores={stores.filter((s) => s.active && s.canChangeStock).map((s) => ({ id: s.id, name: s.name, hint: s.plantName }))} hidden={stores.filter((s) => s.active && !s.canChangeStock).length} value={opening} onChange={setOpening} />}
+        <label className="flex items-start gap-3 rounded-lg border p-3 text-sm sm:col-span-2"><input type="checkbox" className="mt-0.5" checked={f.isTool} onChange={(e) => setF({ ...f, isTool: e.target.checked })} /><span><span className="block font-medium">Returnable tool</span><span className="text-muted">Issued to a person and taken back (Tools), never requested as material and never part of a project's cost. Bought on purchase orders like any item.</span></span></label>
         <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
       </div>
     </Modal>

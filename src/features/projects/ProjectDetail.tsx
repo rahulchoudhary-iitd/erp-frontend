@@ -2,7 +2,7 @@ import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, us
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CalendarDays, ClipboardList, GripVertical, KanbanSquare, LayoutTemplate, List, Lock, Pencil, Plus, Save } from 'lucide-react';
+import { AlertCircle, Archive, ArchiveRestore, CalendarDays, ClipboardList, GripVertical, KanbanSquare, LayoutTemplate, List, Lock, Pencil, Plus, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox, MultiCombobox } from '@/components/ui/combobox';
 import { DatePicker } from '@/components/ui/date-picker';
-import { Modal } from '@/components/ui/dialog';
+import { Confirm, Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger, Tooltip } from '@/components/ui/menus';
@@ -218,7 +218,7 @@ function EditProject({ p, open, onClose }: { p: any; open: boolean; onClose: () 
   const { options: people } = usePeople();
   const [f, setF] = useState<any>({});
   useEffect(() => { if (open && p) setF({ name: p.name, status: p.status, description: p.description ?? '', customerName: p.customer?.name ?? '', customerContact: p.customer?.contact ?? '', ownerId: p.ownerId ?? '', memberIds: (p.memberIds ?? []).map(String), startDate: p.startDate ?? '', dueDate: p.dueDate ?? '', budget: p.budget ?? '', budgets: { studio: p.budgets?.studio ?? '', furniture: p.budgets?.furniture ?? '', execution: p.budgets?.execution ?? '' }, isHidden: !!p.isHidden }); }, [open, p]);
-  const m = useMutation({ mutationFn: () => api.patch(`/projects/${idOf(p)}`, { name: f.name, status: f.status, description: f.description, customer: { name: f.customerName || undefined, contact: f.customerContact || undefined }, ownerId: f.ownerId || null, memberIds: f.memberIds, startDate: f.startDate || undefined, dueDate: f.dueDate || undefined, ...(lines.length ? { budgets: Object.fromEntries(lines.map(([k]) => [k, f.budgets?.[k] === '' || f.budgets?.[k] === undefined ? 0 : +f.budgets[k]])) } : { budget: f.budget === '' ? 0 : +f.budget }), isHidden: f.isHidden }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['project', idOf(p)] }); qc.invalidateQueries({ queryKey: ['projects'] }); onClose(); }, onError: (e) => toast.error(e) });
+  const m = useMutation({ mutationFn: () => api.patch(`/projects/${idOf(p)}`, { name: f.name, status: f.status, description: f.description, customer: { name: f.customerName || undefined, contact: f.customerContact || undefined }, ownerId: f.ownerId || null, memberIds: f.memberIds, startDate: f.startDate || undefined, dueDate: f.dueDate || undefined, ...(lines.length ? { budgets: Object.fromEntries(lines.map(([k]) => [k, f.budgets?.[k] === '' || f.budgets?.[k] === undefined ? 0 : +f.budgets[k]])) } : { budget: f.budget === '' ? 0 : +f.budget }) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['project', idOf(p)] }); qc.invalidateQueries({ queryKey: ['projects'] }); onClose(); }, onError: (e) => toast.error(e) });
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="Edit project" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.name?.trim()} onClick={() => m.mutate()}>Save</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -230,7 +230,6 @@ function EditProject({ p, open, onClose }: { p: any; open: boolean; onClose: () 
         <Field label="Owner"><Combobox clearable value={f.ownerId} onChange={(v) => setF({ ...f, ownerId: v })} options={people} /></Field><Field label="Members" hint="Can see the project and request material"><MultiCombobox value={f.memberIds ?? []} onChange={(v) => setF({ ...f, memberIds: v })} options={people} /></Field>
         <Field label="Start"><DatePicker clearable value={f.startDate} onChange={(v) => setF({ ...f, startDate: v })} /></Field><Field label="Due"><DatePicker clearable value={f.dueDate} onChange={(v) => setF({ ...f, dueDate: v })} /></Field>
         <Field label="Description" className="sm:col-span-2"><Textarea rows={3} value={f.description ?? ''} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-        <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={!!f.isHidden} onChange={(e) => setF({ ...f, isHidden: e.target.checked })} />Archive (hide from lists)</label>
       </div>
     </Modal>
   );
@@ -265,6 +264,16 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const { can, hasModule } = useAuth();
   const [edit, setEdit] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const toast = useToast();
+  const qc = useQueryClient();
+  const setArchived = async (hidden: boolean) => {
+    try {
+      await api.patch(`/projects/${id}`, { isHidden: hidden });
+      qc.invalidateQueries({ queryKey: ['project', id] }); qc.invalidateQueries({ queryKey: ['projects'] });
+      toast.success(hidden ? 'Project archived' : 'Project restored', hidden ? 'Find it again under Projects → Archived.' : 'It is back in the project lists.');
+    } catch (e) { toast.error(e); throw e; }
+  };
   const showTasks = hasModule('tasks') && can('tasks.use', 'tasks.view_all', 'tasks.manage');
   const { data: p, isLoading, isError } = useQuery({ queryKey: ['project', id], queryFn: () => api.get(`/projects/${id}`) });
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-96" /></div>;
@@ -274,7 +283,8 @@ export default function ProjectDetail() {
       <PageHeader back={<Link to="/projects" className="mb-2 inline-block text-sm text-muted hover:text-fg">← Projects</Link>}
         title={<span className="flex flex-wrap items-center gap-3">{p.name}<StatusBadge status={p.status} />{p.isHidden && <Badge>Archived</Badge>}</span>}
         description={[p.code, p.customer?.name, p.owner && `Owner ${p.owner.name}`, p.dueDate && `Due ${fmtDate(p.dueDate)}`].filter(Boolean).join(' · ')}
-        actions={<>{can('projects.manage') && <Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
+        actions={<>{can('projects.manage') && <><Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>{p.isHidden ? <Button variant="outline" onClick={() => setArchived(false).catch(() => undefined)}><ArchiveRestore />Unarchive</Button> : <Button variant="outline" onClick={() => setArchiving(true)}><Archive />Archive</Button>}</>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
+      {p.isHidden && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface-2 p-3 text-sm"><span className="flex items-center gap-2 text-muted"><Archive className="h-4 w-4" />This project is archived - it is hidden from project lists and pickers. Its deliverables, costs and history are untouched.</span>{can('projects.manage') && <Button size="sm" onClick={() => setArchived(false).catch(() => undefined)}><ArchiveRestore />Unarchive</Button>}</div>}
       <Tabs defaultValue="deliverables">
         <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger>{showTasks && <TabsTrigger value="tasks">Tasks</TabsTrigger>}<TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
         <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>
@@ -283,6 +293,7 @@ export default function ProjectDetail() {
         {hasModule('costing') && can('reports.cost') && <TabsContent value="cost"><CostTab projectId={id!} /></TabsContent>}
       </Tabs>
       <EditProject p={p} open={edit} onClose={() => setEdit(false)} />
+      <Confirm open={archiving} onOpenChange={setArchiving} title="Archive this project?" description="It is hidden from project lists and pickers. Nothing is deleted - deliverables, costs and history stay as they are, and you can unarchive it any time from Projects → Archived." confirmLabel="Archive" onConfirm={() => setArchived(true)} />
     </>
   );
 }

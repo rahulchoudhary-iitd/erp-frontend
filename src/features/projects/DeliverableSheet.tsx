@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, Download, FileText, Lock, Paperclip, Send, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Clock, Download, FileText, Gauge, Lock, Paperclip, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
@@ -10,7 +10,7 @@ import { Confirm, Sheet } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
-import { Avatar, Skeleton } from '@/components/ui/misc';
+import { Avatar, Progress, Skeleton } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
 import { api, fileUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -96,6 +96,19 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
     onError: (e: any) => { if (e?.code === 'BLOCKED_BY_DEPENDENCY' && manage) { if (confirm(`${e.message}\n\nOverride and continue anyway?`)) setStatus.mutate({ status: (setStatus.variables as any).status, force: true }); } else toast.error(e); },
   });
   const st = workflow?.statuses?.find((s: any) => s.key === d?.status);
+  // m of n: kept up by the owner / collaborators (or a manager)
+  const involved = !!d && (d.ownerId === me?.user.id || (d.collaboratorIds ?? []).map(String).includes(me?.user.id ?? ''));
+  const canProgress = manage || (can('deliverables.update') && involved);
+  const [pg, setPg] = useState({ done: '', total: '', unit: '' });
+  useEffect(() => { if (d) setPg({ done: d.progressTotal ? String(d.progressDone ?? 0) : '', total: d.progressTotal ? String(d.progressTotal) : '', unit: d.progressUnit ?? '' }); }, [d?.id, d?.progressDone, d?.progressTotal, d?.progressUnit]);
+  const pgDirty = !!d && (pg.done !== (d.progressTotal ? String(d.progressDone ?? 0) : '') || pg.total !== (d.progressTotal ? String(d.progressTotal) : '') || pg.unit !== (d.progressUnit ?? ''));
+  const pgBad = pg.total !== '' && (!(+pg.total > 0) || +pg.done < 0 || +pg.done > +pg.total);
+  const saveProgress = useMutation({
+    mutationFn: () => api.put(`/deliverables/${id}/progress`, pg.total === '' ? { done: null, total: null } : { done: +pg.done || 0, total: +pg.total, unit: pg.unit }),
+    onSuccess: () => { toast.success('Progress updated'); refresh(); qc.invalidateQueries({ queryKey: ['project', projectId] }); },
+    onError: (e) => toast.error(e),
+  });
+  const doneStatus = workflow?.statuses?.find((s: any) => s.category === 'done');
 
   return (
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()} width="max-w-2xl" title={d?.name ?? 'Deliverable'} description={d ? `${d.project?.name} · ${d.project?.code}` : undefined}
@@ -114,6 +127,20 @@ export default function DeliverableSheet({ id, projectId, workflow, siblings, on
           </div>
           <TabsContent value="details" className="mt-0 flex-1 space-y-5 overflow-y-auto p-5">
             {d.isBlocked && <div className="rounded-xl border border-bad/30 bg-bad-soft/40 p-3 text-sm"><p className="mb-1 font-medium text-bad">Waiting on</p><ul className="space-y-1">{d.dependencies.filter((x: any) => !['done', 'cancelled'].includes(x.statusCategory)).map((x: any) => <li key={x.id} className="flex items-center justify-between"><span>{x.name}</span><span className="text-xs text-muted">{x.statusName}</span></li>)}</ul></div>}
+            {d.statusCategory !== 'cancelled' && <div className="rounded-xl border p-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><p className="flex items-center gap-2 text-sm font-semibold"><Gauge className="h-4 w-4 text-muted" />Progress</p><span className="text-xs text-muted">weight {d.weight ?? 1} · {d.share ?? 0}% of the project</span></div>
+              <div className="flex items-center gap-3"><Progress className="flex-1" value={d.progress ?? 0} tone={d.progress >= 100 ? 'ok' : 'brand'} /><span className="w-12 text-right text-sm font-semibold tabular">{Math.round(d.progress ?? 0)}%</span></div>
+              <p className="mt-1 text-xs text-muted">{d.statusCategory === 'done' ? 'Done - counts as 100%.' : d.progressTotal ? `${d.progressDone ?? 0} of ${d.progressTotal}${d.progressUnit ? ` ${d.progressUnit}` : ''} done` : 'No count set - it counts 0% until it is done. Set "m of n" to show how far along it is.'}</p>
+              {canProgress && d.statusCategory !== 'done' && <div className="mt-3 flex flex-wrap items-end gap-2">
+                <Field label="Done (m)"><Input className="w-24 text-right" type="number" min="0" step="any" value={pg.done} onChange={(e) => setPg({ ...pg, done: e.target.value })} /></Field>
+                <span className="pb-2.5 text-sm text-muted">of</span>
+                <Field label="Total (n)"><Input className="w-24 text-right" type="number" min="0" step="any" value={pg.total} onChange={(e) => setPg({ ...pg, total: e.target.value })} /></Field>
+                <Field label="Unit"><Input className="w-32" placeholder="e.g. panels" value={pg.unit} onChange={(e) => setPg({ ...pg, unit: e.target.value })} /></Field>
+                <Button size="sm" className="mb-0.5" disabled={!pgDirty || pgBad} loading={saveProgress.isPending} onClick={() => saveProgress.mutate()}>{pg.total === '' && d.progressTotal ? 'Clear' : 'Update'}</Button>
+              </div>}
+              {pgBad && <p className="mt-1 text-xs text-bad">Total must be above 0, and done between 0 and the total.</p>}
+              {d.readyToMarkDone && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-ok-soft p-2.5 text-sm text-ok"><span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4" />All {d.progressTotal} done - ready to mark it done.</span>{doneStatus && (manage || can('deliverables.update')) && <Button size="sm" variant="outline" onClick={() => setStatus.mutate({ status: doneStatus.key })}>Mark {doneStatus.name.toLowerCase()}</Button>}</div>}
+            </div>}
             <Field label="Name"><Input disabled={!manage} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
             <Field label="Description"><Textarea disabled={!manage} rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
             {plantsOn && <div className="grid gap-4 sm:grid-cols-2"><Field label="Plant" hint="Where this is produced. Its material is requested for, and approved by, this plant."><Select disabled={!manage} value={f.plantId} onChange={(v) => setF({ ...f, plantId: v, ownerId: v !== f.plantId ? '' : f.ownerId })} options={plantOptions} placeholder="Choose plant" /></Field></div>}

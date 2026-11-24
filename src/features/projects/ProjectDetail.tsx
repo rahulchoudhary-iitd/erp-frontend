@@ -2,7 +2,7 @@ import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, us
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Archive, ArchiveRestore, CalendarDays, ClipboardList, GripVertical, KanbanSquare, LayoutTemplate, List, Lock, Pencil, Plus, Save } from 'lucide-react';
+import { AlertCircle, Archive, ArchiveRestore, CalendarDays, Scale, ClipboardList, GripVertical, KanbanSquare, LayoutTemplate, List, Lock, Pencil, Plus, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -44,13 +44,56 @@ function Row({ d, workflow, unread, onOpen, onStatus, canDrag }: { d: any; workf
       <div className="w-36 shrink-0" onClick={(e) => e.stopPropagation()}><Select size="sm" value={d.status} onChange={onStatus} options={workflow.statuses.map((s: any) => ({ value: s.key, label: s.name }))} className="border-transparent bg-transparent shadow-none hover:border-border" /></div>
       <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <span className={cn('truncate text-sm font-medium', ['done', 'cancelled'].includes(d.statusCategory) && 'text-muted line-through')}>{d.name}</span>
+        {d.weight !== 1 && d.statusCategory !== 'cancelled' && <span className="shrink-0 rounded bg-surface-2 px-1.5 text-[11px] text-muted" title={`Weight ${d.weight} - ${d.share}% of the project`}>×{d.weight}</span>}
         {d.isBlocked && <Tooltip content={`Waiting on ${d.blockedBy.length} deliverable(s)`}><span className="text-bad"><Lock className="h-3.5 w-3.5" /></span></Tooltip>}
         {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-brand" title="New messages" />}
       </button>
+      <div className="hidden w-28 items-center gap-2 md:flex" title={d.progressTotal ? `${d.progressDone ?? 0} of ${d.progressTotal}${d.progressUnit ? ` ${d.progressUnit}` : ''}` : undefined}>{d.progress !== null && d.progress !== undefined && <><Progress className="h-1.5 flex-1" value={d.progress} tone={d.progress >= 100 ? 'ok' : 'brand'} /><span className="w-9 text-right text-xs tabular text-muted">{Math.round(d.progress)}%</span></>}</div>
       <div className="hidden w-24 sm:block"><DueLabel d={d} /></div>
       <div className="flex w-24 shrink-0 -space-x-1.5">{d.owner && <Avatar name={d.owner.name} size={24} className="ring-2 ring-surface" />}{d.collaborators?.slice(0, 2).map((c: any) => <Avatar key={c.id} name={c.name} size={24} className="ring-2 ring-surface" />)}{d.collaborators?.length > 2 && <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-2 text-[10px] font-medium ring-2 ring-surface">+{d.collaborators.length - 2}</span>}</div>
       <span style={{ background: cat?.color }} className="hidden h-6 w-1 rounded-full sm:block" />
     </div>
+  );
+}
+
+/**
+ * Relative weights of a project's deliverables in its progress: only the ratios matter (default 1). Each row shows the
+ * share of the project it would get, live, so the balance can be seen before saving. Cancelled ones carry no weight.
+ */
+function WeightsModal({ projectId, deliverables, open, onClose }: { projectId: string; deliverables: any[]; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [w, setW] = useState<Record<string, string>>({});
+  useEffect(() => { if (open) setW(Object.fromEntries(deliverables.map((d) => [d.id, String(d.weight ?? 1)]))); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const live = deliverables.filter((d) => d.statusCategory !== 'cancelled');
+  const val = (id: string) => (+w[id] > 0 ? +w[id] : 0);
+  const total = live.reduce((a, d) => a + val(d.id), 0);
+  const pct = total ? Math.round(live.reduce((a, d) => a + val(d.id) * (d.progress ?? 0), 0) / total) : 0;
+  const bad = live.some((d) => !(+w[d.id] > 0));
+  const changed = deliverables.filter((d) => w[d.id] !== undefined && +w[d.id] !== (d.weight ?? 1));
+  const m = useMutation({
+    mutationFn: () => api.put(`/projects/${projectId}/weights`, { weights: changed.map((d) => ({ deliverableId: d.id, weight: +w[d.id] })) }),
+    onSuccess: () => { toast.success('Weights saved'); qc.invalidateQueries({ queryKey: ['deliverables', projectId] }); qc.invalidateQueries({ queryKey: ['project', projectId] }); qc.invalidateQueries({ queryKey: ['projects'] }); onClose(); },
+    onError: (e) => toast.error(e),
+  });
+  const multiLine = new Set(deliverables.map((d) => d.kind ?? 'studio')).size > 1;
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="Weights in the project's progress" description="Give bigger pieces of work more weight. Only the ratios matter: a deliverable with weight 5 counts five times one with weight 1. Each deliverable's progress (its m of n, or 100% when done) is averaged by these weights."
+      footer={<><span className="mr-auto text-sm text-muted">Project progress with these weights: <b className="tabular text-fg">{pct}%</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={bad || !changed.length} onClick={() => m.mutate()}>Save weights</Button></>}>
+      <div className="max-h-[60vh] overflow-y-auto">
+        <table className="w-full text-sm"><thead className="sticky top-0 bg-surface text-left text-xs uppercase text-muted"><tr><th className="py-2">Deliverable</th><th className="py-2 text-right">Progress</th><th className="py-2 text-right">Weight</th><th className="py-2 text-right">Share</th></tr></thead>
+          <tbody className="divide-y">{deliverables.map((d) => {
+            const cancelled = d.statusCategory === 'cancelled';
+            return <tr key={d.id} className={cancelled ? 'text-muted' : ''}>
+              <td className="py-2 pr-3"><span className={cn('font-medium', cancelled && 'line-through')}>{d.name}</span>{multiLine && <span className="ml-2 text-xs text-muted">{lineLabel(d.kind ?? 'studio')}</span>}</td>
+              <td className="py-2 text-right tabular">{cancelled ? '—' : `${Math.round(d.progress ?? 0)}%`}</td>
+              <td className="py-2 text-right">{cancelled ? <span className="text-xs">not counted</span> : <Input className="ml-auto h-8 w-20 text-right" type="number" min="0.01" step="any" aria-label={`Weight of ${d.name}`} value={w[d.id] ?? ''} onChange={(e) => setW({ ...w, [d.id]: e.target.value })} aria-invalid={!(+w[d.id] > 0)} />}</td>
+              <td className="py-2 pl-3 text-right tabular">{cancelled || !total ? '—' : `${Math.round((val(d.id) / total) * 1000) / 10}%`}</td>
+            </tr>;
+          })}</tbody></table>
+      </div>
+      {bad && <p className="mt-2 text-xs text-bad">Every weight must be above 0.</p>}
+    </Modal>
   );
 }
 
@@ -59,6 +102,7 @@ function Card2({ d, onOpen, overlay }: { d: any; onOpen?: () => void; overlay?: 
   return (
     <div ref={overlay ? undefined : setNodeRef} {...(overlay ? {} : { ...attributes, ...listeners })} onClick={onOpen} className={cn('card cursor-grab touch-none p-3 text-left transition-shadow hover:shadow-pop active:cursor-grabbing', isDragging && 'opacity-40', overlay && 'rotate-2 shadow-pop')}>
       <p className="text-sm font-medium leading-snug">{d.name}</p>
+      {d.progressTotal > 0 && d.statusCategory !== 'done' && <div className="mt-2 flex items-center gap-2"><Progress className="h-1.5 flex-1" value={d.progress} /><span className="text-[11px] tabular text-muted">{d.progressDone ?? 0}/{d.progressTotal}</span></div>}
       <div className="mt-2.5 flex items-center justify-between"><DueLabel d={d} /><div className="flex items-center gap-1.5">{d.isBlocked && <Lock className="h-3.5 w-3.5 text-bad" />}{d.owner && <Avatar name={d.owner.name} size={22} />}</div></div>
     </div>
   );
@@ -87,6 +131,8 @@ function Deliverables({ projectId }: { projectId: string }) {
   const sel = sp.get('d');
   const [applying, setApplying] = useState(false);
   const [lineSel, setLineSel] = useState<string | null>(null);
+  const [weighing, setWeighing] = useState(false);
+  const { can } = useAuth();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const all: any[] = data?.deliverables ?? [];
   const lines: Array<{ key: string; label: string; canManage: boolean }> = data?.lines ?? [];
@@ -124,7 +170,11 @@ function Deliverables({ projectId }: { projectId: string }) {
     if (d && d.status !== key) status.mutate({ id: d.id, status: key });
   };
   if (isLoading) return <Skeleton className="h-64" />;
-  const done = list.filter((d) => ['done', 'cancelled'].includes(d.statusCategory)).length;
+  const live = list.filter((d) => d.statusCategory !== 'cancelled');
+  const done = live.filter((d) => d.statusCategory === 'done').length;
+  // this line's progress: weighted like the project's, cancelled ones left out
+  const wsum = live.reduce((a, d) => a + (d.weight ?? 1), 0);
+  const linePct = wsum ? Math.round(live.reduce((a, d) => a + (d.weight ?? 1) * (d.progress ?? 0), 0) / wsum) : 0;
 
   return (
     <>
@@ -135,7 +185,8 @@ function Deliverables({ projectId }: { projectId: string }) {
         })}</div>
       )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex min-w-[14rem] flex-1 items-center gap-3"><Progress className="max-w-xs" value={list.length ? (done / list.length) * 100 : 0} tone="ok" /><span className="text-sm text-muted tabular">{done} / {list.length} done</span></div>
+        <div className="flex min-w-[14rem] flex-1 items-center gap-3"><Progress className="max-w-xs" value={linePct} tone="ok" /><span className="text-sm text-muted tabular"><b className="text-fg">{linePct}%</b> · {done} / {live.length} done</span></div>
+        {can('projects.manage') && all.length > 0 && <Button size="sm" variant="outline" onClick={() => setWeighing(true)}><Scale />Weights</Button>}
         <div className="inline-flex rounded-lg border bg-surface p-0.5"><Button size="sm" variant={view === 'list' ? 'soft' : 'ghost'} onClick={() => setView('list')}><List />List</Button><Button size="sm" variant={view === 'board' ? 'soft' : 'ghost'} onClick={() => setView('board')}><KanbanSquare />Board</Button></div>
         {lines.some((l) => l.canManage) && <Button size="sm" variant="outline" onClick={() => setApplying(true)}><LayoutTemplate />Apply template</Button>}
       </div>
@@ -158,6 +209,7 @@ function Deliverables({ projectId }: { projectId: string }) {
       )}
       <DeliverableSheet id={sel} projectId={projectId} workflow={wf} siblings={list} onClose={() => setSp({})} />
       <ApplyTemplateModal projectId={projectId} open={applying} onClose={() => setApplying(false)} />
+      <WeightsModal projectId={projectId} deliverables={all} open={weighing} onClose={() => setWeighing(false)} />
     </>
   );
 }
@@ -285,6 +337,7 @@ export default function ProjectDetail() {
         description={[p.code, p.customer?.name, p.owner && `Owner ${p.owner.name}`, p.dueDate && `Due ${fmtDate(p.dueDate)}`].filter(Boolean).join(' · ')}
         actions={<>{can('projects.manage') && <><Button variant="outline" onClick={() => setEdit(true)}><Pencil />Edit</Button>{p.isHidden ? <Button variant="outline" onClick={() => setArchived(false).catch(() => undefined)}><ArchiveRestore />Unarchive</Button> : <Button variant="outline" onClick={() => setArchiving(true)}><Archive />Archive</Button>}</>}{hasModule('billing') && can('billing.manage') && <Button asChild variant="outline"><Link to={`/billing/new?project=${id}`}>Invoice</Link></Button>}</>} />
       {p.isHidden && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface-2 p-3 text-sm"><span className="flex items-center gap-2 text-muted"><Archive className="h-4 w-4" />This project is archived - it is hidden from project lists and pickers. Its deliverables, costs and history are untouched.</span>{can('projects.manage') && <Button size="sm" onClick={() => setArchived(false).catch(() => undefined)}><ArchiveRestore />Unarchive</Button>}</div>}
+      <div className="mb-4 flex max-w-md items-center gap-3" title="Weighted average of its deliverables' progress (cancelled ones left out)"><span className="text-sm text-muted">Progress</span><Progress className="flex-1" value={p.progress ?? 0} tone={p.progress >= 100 ? 'ok' : 'brand'} /><span className="text-sm font-semibold tabular">{p.progress ?? 0}%</span></div>
       <Tabs defaultValue="deliverables">
         <TabsList><TabsTrigger value="deliverables">Deliverables</TabsTrigger>{showTasks && <TabsTrigger value="tasks">Tasks</TabsTrigger>}<TabsTrigger value="tracker">Tracker</TabsTrigger>{hasModule('costing') && can('reports.cost') && <TabsTrigger value="cost">Cost</TabsTrigger>}</TabsList>
         <TabsContent value="deliverables"><Deliverables projectId={id!} /></TabsContent>

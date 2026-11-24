@@ -44,7 +44,7 @@ function Row({ d, workflow, unread, onOpen, onStatus, canDrag }: { d: any; workf
       <div className="w-36 shrink-0" onClick={(e) => e.stopPropagation()}><Select size="sm" value={d.status} onChange={onStatus} options={workflow.statuses.map((s: any) => ({ value: s.key, label: s.name }))} className="border-transparent bg-transparent shadow-none hover:border-border" /></div>
       <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <span className={cn('truncate text-sm font-medium', ['done', 'cancelled'].includes(d.statusCategory) && 'text-muted line-through')}>{d.name}</span>
-        {d.weight !== 1 && d.statusCategory !== 'cancelled' && <span className="shrink-0 rounded bg-surface-2 px-1.5 text-[11px] text-muted" title={`Weight ${d.weight} - ${d.share}% of the project`}>×{d.weight}</span>}
+        {(d.weight ?? 1) !== 1 && d.statusCategory !== 'cancelled' && <span className="shrink-0 rounded bg-surface-2 px-1.5 text-[11px] text-muted" title={`Weight ${d.weight} - ${d.share}% of the project`}>×{d.weight}</span>}
         {d.isBlocked && <Tooltip content={`Waiting on ${d.blockedBy.length} deliverable(s)`}><span className="text-bad"><Lock className="h-3.5 w-3.5" /></span></Tooltip>}
         {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-brand" title="New messages" />}
       </button>

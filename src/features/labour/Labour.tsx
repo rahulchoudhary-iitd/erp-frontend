@@ -28,8 +28,8 @@ function WorkerSheet({ id, onClose }: { id: string | null; onClose: () => void }
       {!data ? <div className="p-5"><Skeleton className="h-40" /></div> : (
         <div className="space-y-6 p-5">
           <div className="grid grid-cols-3 gap-3"><Stat label="Hours" value={num(data.totals.hours, 1)} /><Stat label="Units" value={num(data.totals.units, 0)} /><Stat label="Cost" value={money(data.totals.cost, { compact: true })} /></div>
-          <div><p className="mb-2 text-sm font-semibold">By deliverable</p><ul className="divide-y rounded-xl border">{data.deliverables.map((d: any) => <li key={d.deliverableId} className="flex items-center gap-3 px-4 py-2.5 text-sm"><span className="flex-1 font-medium">{d.name ?? 'Deleted'}</span><span className="text-muted tabular">{num(d.hours, 1)}h</span><span className="w-24 text-right tabular">{money(d.cost)}</span></li>)}{!data.deliverables.length && <li className="p-4 text-sm text-muted">No work logged yet.</li>}</ul></div>
-          <div><p className="mb-2 text-sm font-semibold">Recent logs</p><ul className="divide-y rounded-xl border">{logs.data?.items.map((l: any) => <li key={l.id} className="flex items-center gap-3 px-4 py-2.5 text-sm"><div className="min-w-0 flex-1"><p className="truncate font-medium">{l.deliverableName}</p><p className="text-xs text-muted">{fmtDateTime(l.startTime)}{l.note ? ` · ${l.note}` : ''}</p></div><span className="tabular text-muted">{l.hours != null ? `${num(l.hours, 1)}h` : l.unitsCompleted != null ? `${l.unitsCompleted} units` : ''}</span><span className="w-20 text-right tabular">{money(l.cost)}</span></li>)}</ul></div>
+          <div><p className="mb-2 text-sm font-semibold">By deliverable</p><ul className="divide-y rounded-xl border">{data.deliverables.map((d: any) => <li key={d.deliverableId} className="flex items-center gap-3 px-4 py-2.5 text-sm"><div className="min-w-0 flex-1"><p className="truncate font-medium">{d.name ?? 'Deleted'}</p>{d.projectName && <p className="truncate text-xs text-muted">{d.projectName}</p>}</div><span className="text-muted tabular">{num(d.hours, 1)}h</span><span className="w-24 text-right tabular">{money(d.cost)}</span></li>)}{!data.deliverables.length && <li className="p-4 text-sm text-muted">No work logged yet.</li>}</ul></div>
+          <div><p className="mb-2 text-sm font-semibold">Recent logs</p><ul className="divide-y rounded-xl border">{logs.data?.items.map((l: any) => <li key={l.id} className="flex items-center gap-3 px-4 py-2.5 text-sm"><div className="min-w-0 flex-1"><p className="truncate font-medium">{l.deliverableName}</p><p className="text-xs text-muted">{l.projectName ? `${l.projectName} · ` : ''}{fmtDateTime(l.startTime)}{l.note ? ` · ${l.note}` : ''}</p></div><span className="tabular text-muted">{l.hours != null ? `${num(l.hours, 1)}h` : l.unitsCompleted != null ? `${l.unitsCompleted} units` : ''}</span><span className="w-20 text-right tabular">{money(l.cost)}</span></li>)}</ul></div>
         </div>
       )}
     </Sheet>
@@ -118,7 +118,8 @@ export default function LabourPage() {
             columns={[
               { header: 'Date', accessorKey: 'date', cell: ({ getValue }: any) => fmtDate(getValue()) },
               { header: 'Worker', accessorKey: 'workerName' },
-              { header: 'Deliverable', accessorKey: 'deliverableName' },
+              { header: 'Project', accessorKey: 'projectName', cell: ({ getValue }: any) => getValue() ?? <span className="text-muted">—</span> },
+              { header: 'Deliverable', accessorKey: 'deliverableName', cell: ({ getValue }: any) => getValue() ?? <span className="text-muted">Deleted</span> },
               { header: 'Hours', accessorKey: 'hours', cell: ({ getValue }: any) => <span className="tabular">{getValue() == null ? '—' : num(getValue(), 1)}</span> },
               { header: 'Cost', accessorKey: 'cost', meta: { className: 'text-right' }, cell: ({ getValue }: any) => <span className="tabular font-medium">{money(getValue())}</span> },
             ] as any} />

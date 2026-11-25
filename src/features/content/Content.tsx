@@ -97,16 +97,75 @@ function NewPost({ open, onClose, date, settings, year, month }: { open: boolean
   );
 }
 
-function BulkImport({ open, onClose }: { open: boolean; onClose: () => void }) {
+type PlanRow = { line: number; date: string; time: string; topic: string; postType: string; channels: string[]; copy: string; errors: string[] };
+
+function validatePlan(table: string[][], settings: any): { rows: PlanRow[]; fileErrors: string[] } {
+  const fileErrors: string[] = [];
+  const objs = toObjects(table, { date: ['date', 'scheduled', 'scheduled at'], time: ['time'], topic: ['topic', 'title'], postType: ['type', 'post type'], channels: ['channels', 'channel'], copy: ['copy', 'caption'] });
+  const head = (table[0] ?? []).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  if (!table.length) fileErrors.push('The file is empty.');
+  else {
+    if (!head.some((h) => ['date', 'scheduled', 'scheduledat'].includes(h))) fileErrors.push('Missing a "Date" column.');
+    if (!head.some((h) => ['topic', 'title'].includes(h))) fileErrors.push('Missing a "Topic" column.');
+  }
+  const rows: PlanRow[] = [];
+  objs.forEach((r, i) => {
+    if (!Object.values(r).some(Boolean)) return;
+    const errors: string[] = [];
+    const date = (r.date ?? '').slice(0, 10), time = r.time || '10:00';
+    if (!r.date) errors.push('Date is missing');
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(`${date}T00:00:00Z`).getTime()) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) errors.push(`Date "${r.date}" must be a real date as YYYY-MM-DD`);
+    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(time)) errors.push(`Time "${time}" must be HH:MM (24-hour)`);
+    if (!r.topic) errors.push('Topic is missing');
+    if (r.postType && !settings.postTypes.some((t: string) => t.toLowerCase() === r.postType.toLowerCase())) errors.push(`Type "${r.postType}" is not one of: ${settings.postTypes.join(', ')}`);
+    const channels = r.channels ? r.channels.split(/[,;|]/).map((c) => c.trim()).filter(Boolean) : [];
+    const bad = channels.filter((c) => !settings.channels.some((k: string) => k.toLowerCase() === c.toLowerCase()));
+    if (bad.length) errors.push(`Unknown channel ${bad.map((b) => `"${b}"`).join(', ')} (use: ${settings.channels.join(', ')})`);
+    rows.push({ line: i + 2, date, time: time.padStart(5, '0'), topic: r.topic ?? '', postType: r.postType ?? '', channels, copy: r.copy ?? '', errors });
+  });
+  if (!rows.length && !fileErrors.length) fileErrors.push('No rows found below the header.');
+  if (rows.length > 500) fileErrors.push(`${rows.length} rows - at most 500 can be imported at once.`);
+  return { rows, fileErrors };
+}
+
+function BulkImport({ open, onClose, settings }: { open: boolean; onClose: () => void; settings: any }) {
   const toast = useToast();
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
-  const [rows, setRows] = useState<any[]>([]);
-  const pick = async (file?: File) => { if (!file) return; try { const o = toObjects(await readTable(file), { date: ['date', 'scheduled', 'scheduled at'], time: ['time'], topic: ['topic', 'title'], postType: ['type', 'post type'], channels: ['channels', 'channel'], copy: ['copy', 'caption'] }).filter((r) => r.date && r.topic); setRows(o.map((r) => ({ scheduledAt: `${r.date.slice(0, 10)}T${r.time || '10:00'}`, topic: r.topic, postType: r.postType || undefined, channels: r.channels ? r.channels.split(/[,;|]/).map((s) => s.trim()).filter(Boolean) : [], copy: r.copy || undefined }))); } catch (e) { toast.error(e); } };
-  const m = useMutation({ mutationFn: () => api.post('/content/posts/bulk', { rows }), onSuccess: () => { toast.success(`${rows.length} posts added`); qc.invalidateQueries({ queryKey: ['content'] }); setRows([]); onClose(); }, onError: (e) => toast.error(e) });
+  const [res, setRes] = useState<{ name: string; rows: PlanRow[]; fileErrors: string[] } | null>(null);
+  const pick = async (file?: File) => { if (!file) return; try { setRes({ name: file.name, ...validatePlan(await readTable(file), settings) }); } catch (e) { setRes(null); toast.error(e); } };
+  const bad = res ? res.rows.filter((r) => r.errors.length) : [];
+  const ok = !!res && !res.fileErrors.length && !bad.length && res.rows.length > 0;
+  const close = () => { setRes(null); onClose(); };
+  const m = useMutation({
+    mutationFn: () => api.post<any>('/content/posts/bulk', { rows: res!.rows.map((r) => ({ scheduledAt: `${r.date}T${r.time}`, topic: r.topic, postType: r.postType || undefined, channels: r.channels, copy: r.copy || undefined })) }),
+    onSuccess: (d: any) => { qc.invalidateQueries({ queryKey: ['content'] }); if (d?.rejected) { setRes({ name: res!.name, fileErrors: [], rows: res!.rows.map((r, i) => ({ ...r, errors: (d.errors as any[]).filter((x) => x.row === i + 1).map((x) => x.error) })) }); toast.warn('Nothing was imported', `${d.rejected} row(s) have errors - see the list.`); } else { toast.success(`${res!.rows.length} posts added`); close(); } },
+    onError: (e) => toast.error(e),
+  });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Import a content plan" description="CSV or Excel with columns: Date (YYYY-MM-DD), Time, Topic, Type, Channels, Copy." footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!rows.length} onClick={() => m.mutate()}>Import {rows.length || ''}</Button></>}>
-      <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => pick(e.target.files?.[0])} /><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><a href="/content-plan-demo.csv" download="content-plan-demo.csv" className="ml-2 inline-flex h-9 items-center gap-2 rounded-lg border bg-surface px-4 text-sm font-medium shadow-sm hover:bg-surface-2"><Download className="h-4 w-4" />Demo file</a>{!!rows.length && <p className="mt-3 text-sm text-muted">{rows.length} posts ready.</p>}
+    <Modal open={open} onOpenChange={(o) => !o && close()} size="xl" title="Import a content plan" description="CSV or Excel with columns: Date (YYYY-MM-DD), Time, Topic, Type, Channels, Copy. The file is checked first; nothing is added until it is error-free." footer={<><Button variant="ghost" onClick={close}>Cancel</Button><Button loading={m.isPending} disabled={!ok} onClick={() => m.mutate()}>{ok ? `Import ${res!.rows.length} posts` : 'Import'}</Button></>}>
+      <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; pick(f); }} />
+      <div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={() => ref.current?.click()}><Upload />{res ? 'Choose another file' : 'Choose file'}</Button><a href="/content-plan-demo.csv" download="content-plan-demo.csv" className="inline-flex h-9 items-center gap-2 rounded-lg border bg-surface px-4 text-sm font-medium shadow-sm hover:bg-surface-2"><Download className="h-4 w-4" />Demo file</a></div>
+      {res && (
+        <div className="mt-4 space-y-3">
+          <div className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${ok ? 'border-ok/40 bg-ok-soft' : 'border-bad/40 bg-bad-soft'}`}>
+            {ok ? <Check className="h-4 w-4 text-ok" /> : <AlertTriangle className="h-4 w-4 text-bad" />}
+            <span><span className="font-medium">{res.name}</span> - {ok ? `all ${res.rows.length} rows are correct. Review and click Import.` : `${res.fileErrors.length + bad.length} problem${res.fileErrors.length + bad.length === 1 ? '' : 's'} found. Fix the file and choose it again; nothing was imported.`}</span>
+          </div>
+          {res.fileErrors.map((er) => <p key={er} className="text-sm text-bad">{er}</p>)}
+          {!!res.rows.length && (
+            <div className="max-h-72 overflow-auto rounded-lg border">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-surface-2"><tr><th className="p-2">Row</th><th className="p-2">Date</th><th className="p-2">Topic</th><th className="p-2">Result</th></tr></thead>
+                <tbody>{res.rows.map((r) => (
+                  <tr key={r.line} className="border-t align-top"><td className="p-2">{r.line}</td><td className="p-2 whitespace-nowrap">{r.date} {r.time}</td><td className="p-2">{r.topic || '—'}</td>
+                    <td className="p-2">{r.errors.length ? <ul className="space-y-0.5 text-bad">{r.errors.map((er) => <li key={er}>{er}</li>)}</ul> : <span className="text-ok">OK</span>}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }
@@ -181,7 +240,7 @@ export default function ContentPage() {
       )}
       {data && <PostSheet post={post} settings={data.settings} onClose={() => setSel(null)} />}
       {data && adding && <NewPost open onClose={() => setAdding(null)} date={adding} settings={data.settings} year={ym.y} month={ym.m} />}
-      <BulkImport open={bulk} onClose={() => setBulk(false)} />
+      {data && <BulkImport open={bulk} onClose={() => setBulk(false)} settings={data.settings} />}
       {data && cfg && <ContentSettingsDialog open onClose={() => setCfg(false)} settings={data.settings} />}
     </>
   );

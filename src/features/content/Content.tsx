@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format, getDay, startOfMonth } from 'date-fns';
-import { AlertTriangle, Check, Paperclip, Plus, Settings2, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Check, Download, Paperclip, Plus, Settings2, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -106,7 +106,7 @@ function BulkImport({ open, onClose }: { open: boolean; onClose: () => void }) {
   const m = useMutation({ mutationFn: () => api.post('/content/posts/bulk', { rows }), onSuccess: () => { toast.success(`${rows.length} posts added`); qc.invalidateQueries({ queryKey: ['content'] }); setRows([]); onClose(); }, onError: (e) => toast.error(e) });
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Import a content plan" description="CSV or Excel with columns: Date (YYYY-MM-DD), Time, Topic, Type, Channels, Copy." footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!rows.length} onClick={() => m.mutate()}>Import {rows.length || ''}</Button></>}>
-      <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => pick(e.target.files?.[0])} /><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button>{!!rows.length && <p className="mt-3 text-sm text-muted">{rows.length} posts ready.</p>}
+      <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => pick(e.target.files?.[0])} /><Button variant="outline" onClick={() => ref.current?.click()}><Upload />Choose file</Button><a href="/content-plan-demo.csv" download="content-plan-demo.csv" className="ml-2 inline-flex h-9 items-center gap-2 rounded-lg border bg-surface px-4 text-sm font-medium shadow-sm hover:bg-surface-2"><Download className="h-4 w-4" />Demo file</a>{!!rows.length && <p className="mt-3 text-sm text-muted">{rows.length} posts ready.</p>}
     </Modal>
   );
 }

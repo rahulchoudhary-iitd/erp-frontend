@@ -215,6 +215,52 @@ function EditAdmin({ enterpriseId, admin, onClose, onInvite }: { enterpriseId: s
   );
 }
 
+const PROFILE_FIELDS: Array<{ key: string; label: string; type?: string; wide?: boolean; placeholder?: string }> = [
+  { key: 'name', label: 'Display name', wide: true },
+  { key: 'legalName', label: 'Legal name', wide: true },
+  { key: 'gstNumber', label: 'GSTIN', placeholder: '22AAAAA0000A1Z5' },
+  { key: 'registrationNumber', label: 'Registration no. (CIN)' },
+  { key: 'contactEmail', label: 'E-mail', type: 'email' },
+  { key: 'contactPhone', label: 'Phone', type: 'tel' },
+  { key: 'addressLine1', label: 'Address line 1', wide: true },
+  { key: 'addressLine2', label: 'Address line 2', wide: true },
+  { key: 'city', label: 'City' },
+  { key: 'state', label: 'State' },
+  { key: 'pincode', label: 'PIN code' },
+  { key: 'country', label: 'Country' },
+];
+
+function EditProfile({ ent, open, onClose }: { ent: any; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const initial = () => Object.fromEntries(PROFILE_FIELDS.map((f) => [f.key, ent?.[f.key] ?? '']));
+  const [v, setV] = useState<Record<string, string>>(initial);
+  const [shownFor, setShownFor] = useState(open);
+  if (open !== shownFor) { setShownFor(open); if (open) setV(initial()); }
+  const emailBad = !!v.contactEmail?.trim() && !/^\S+@\S+\.\S+$/.test(v.contactEmail.trim());
+  const nameBad = !v.name?.trim();
+  const changes = Object.fromEntries(PROFILE_FIELDS.filter((f) => (v[f.key] ?? '').trim() !== (ent?.[f.key] ?? '')).map((f) => [f.key, (v[f.key] ?? '').trim()]));
+  const m = useMutation({
+    mutationFn: () => api.patch(`/platform/enterprises/${ent.id ?? ent._id}`, changes),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['enterprise'] }); qc.invalidateQueries({ queryKey: ['enterprises'] }); toast.success('Profile updated'); onClose(); },
+    onError: (e) => toast.error(e),
+  });
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Edit enterprise profile" description="Shown to the enterprise and on its documents. Leave a field empty to clear it."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={nameBad || emailBad || !Object.keys(changes).length} onClick={() => m.mutate()}>Save</Button></>}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {PROFILE_FIELDS.map((f) => (
+          <div key={f.key} className={f.wide ? 'sm:col-span-2' : undefined}>
+            <Field label={f.label} required={f.key === 'name'} error={f.key === 'name' && nameBad ? 'The enterprise needs a name' : f.key === 'contactEmail' && emailBad ? 'Enter a valid e-mail' : undefined}>
+              <Input type={f.type ?? 'text'} placeholder={f.placeholder} value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: f.key === 'gstNumber' ? e.target.value.toUpperCase() : e.target.value })} />
+            </Field>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
 export function EnterpriseDetailPage() {
   const { id } = useParams();
   const toast = useToast();
@@ -224,6 +270,7 @@ export function EnterpriseDetailPage() {
   const [confirm, setConfirm] = useState(false);
   const [invite, setInvite] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string; email: string } | null>(null);
+  const [editProfile, setEditProfile] = useState(false);
   const ent = data?.enterprise;
   const current: string[] = mods ?? ent?.enabledModules ?? [];
   const dirty = mods !== null && JSON.stringify([...mods].sort()) !== JSON.stringify([...(ent?.enabledModules ?? [])].sort());
@@ -255,16 +302,17 @@ export function EnterpriseDetailPage() {
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="Profile" />
+            <CardHeader title="Profile" actions={<Button size="sm" variant="ghost" onClick={() => setEditProfile(true)}><Pencil />Edit</Button>} />
             <CardBody className="space-y-2 text-sm">
-              {[['Legal name', ent.legalName], ['GSTIN', ent.gstNumber], ['E-mail', ent.contactEmail], ['Phone', ent.contactPhone], ['City', [ent.city, ent.state].filter(Boolean).join(', ')]].map(([k, v]) => (
-                <div key={k as string} className="flex justify-between gap-4"><span className="text-muted">{k}</span><span className="truncate text-right">{v || '—'}</span></div>
+              {[['Legal name', ent.legalName], ['GSTIN', ent.gstNumber], ['Reg. no.', ent.registrationNumber], ['E-mail', ent.contactEmail], ['Phone', ent.contactPhone], ['Address', [ent.addressLine1, ent.addressLine2].filter(Boolean).join(', ')], ['City', [ent.city, ent.state, ent.pincode].filter(Boolean).join(', ')], ['Country', ent.country]].map(([k, v]) => (
+                <div key={k as string} className="flex justify-between gap-4"><span className="shrink-0 text-muted">{k}</span><span className="truncate text-right" title={(v as string) || undefined}>{v || '—'}</span></div>
               ))}
             </CardBody>
           </Card>
         </div>
       </div>
       <Confirm open={confirm} onOpenChange={setConfirm} destructive title={`Suspend ${ent.name}?`} description="Nobody in this enterprise will be able to sign in or use the API until you reactivate it. Their data is kept." confirmLabel="Suspend" onConfirm={() => status.mutateAsync('suspended')} />
+      <EditProfile ent={ent} open={editProfile} onClose={() => setEditProfile(false)} />
       <EditAdmin enterpriseId={id!} admin={editing} onClose={() => setEditing(null)} onInvite={setInvite} />
       <Modal open={!!invite} onOpenChange={() => setInvite(null)} title="Invitation link" description="Valid for 72 hours" footer={<Button onClick={() => setInvite(null)}>Done</Button>}>{invite && <CopyLink url={invite} />}</Modal>
     </>

@@ -44,7 +44,7 @@ export default function RolesPage() {
 
   return (
     <>
-      <PageHeader title="Roles & access" description="Roles bundle permissions. The list below only shows features that are enabled for your enterprise." actions={manage && <><Button variant="outline" loading={starter.isPending} onClick={() => starter.mutate()} title="Adds the standard studio, furniture, execution and social-media roles that are missing. Existing roles are not changed."><Sparkles />Add starter roles</Button><Button onClick={() => setCreating({})}><Plus />New role</Button></>} />
+      <PageHeader title="Roles & access" description="Roles bundle permissions. The list below only shows features that are enabled for your enterprise." actions={manage && <><Button variant="outline" loading={starter.isPending} onClick={() => starter.mutate()} title="Adds the standard studio, factory, execution and social-media roles that are missing. Existing roles are not changed."><Sparkles />Add starter roles</Button><Button onClick={() => setCreating({})}><Plus />New role</Button></>} />
       <div className="grid gap-6 lg:grid-cols-[17rem_1fr]">
         <div className="space-y-1.5">
           {roles.isLoading ? [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14" />) : roles.data?.map((r) => (

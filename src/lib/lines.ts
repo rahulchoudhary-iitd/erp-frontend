@@ -4,7 +4,7 @@ import { useAuth } from './auth';
 export type LineKey = 'studio' | 'furniture' | 'execution';
 export const LINES: Array<{ key: LineKey; label: string; module: string; perm: string; view: string; tone: 'brand' | 'warn' | 'info' }> = [
   { key: 'studio', label: 'Studio', module: 'studio', perm: 'deliverables.manage_studio', view: 'deliverables.view_studio', tone: 'brand' },
-  { key: 'furniture', label: 'Furniture', module: 'inventory', perm: 'deliverables.manage_furniture', view: 'deliverables.view_furniture', tone: 'warn' },
+  { key: 'furniture', label: 'Factory', module: 'inventory', perm: 'deliverables.manage_furniture', view: 'deliverables.view_furniture', tone: 'warn' },
   { key: 'execution', label: 'Execution', module: 'execution', perm: 'deliverables.manage_execution', view: 'deliverables.view_execution', tone: 'info' },
 ];
 export const lineLabel = (k?: string) => LINES.find((l) => l.key === k)?.label ?? 'Studio';
@@ -23,5 +23,5 @@ export function useLines() {
 
 /** Why a person sees no business line: none is switched on, or they may not see any of them. */
 export const noLinesMessage = (anyOn: boolean) => anyOn
-  ? { title: 'No business line for you', description: 'Your role does not let you see Studio, Furniture or Execution work. Ask an administrator.' }
-  : { title: 'No business line is switched on', description: 'Deliverables, trackers and templates belong to a business line - Studio, Furniture or Execution. Ask your platform administrator to switch one on.' };
+  ? { title: 'No business line for you', description: 'Your role does not let you see Studio, Factory or Execution work. Ask an administrator.' }
+  : { title: 'No business line is switched on', description: 'Deliverables, trackers and templates belong to a business line - Studio, Factory or Execution. Ask your platform administrator to switch one on.' };

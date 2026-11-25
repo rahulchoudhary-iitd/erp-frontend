@@ -237,7 +237,7 @@ function ImportTab() {
       <input ref={ref} hidden type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button variant="outline" loading={check.isPending} onClick={() => ref.current?.click()}><Upload />{plan ? 'Choose another file' : 'Choose file'}</Button>
-        <Button variant="ghost" onClick={() => downloadCsv('furniture-catalog-demo.csv', buildDemo(storeNames))}><Download />Download demo file</Button>
+        <Button variant="ghost" onClick={() => downloadCsv('factory-catalog-demo.csv', buildDemo(storeNames))}><Download />Download demo file</Button>
         {plan && <Button className="ml-auto" disabled={!plan.ok} loading={save.isPending} onClick={() => save.mutate()}>Import all {sm.rows} row{sm.rows === 1 ? '' : 's'}</Button>}
       </div>
       {plan && (

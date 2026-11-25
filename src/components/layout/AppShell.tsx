@@ -69,7 +69,7 @@ function Sidebar({ nav, collapsed, onNavigate, badges = {} }: { nav: NavItem[]; 
   );
 }
 
-const CATEGORY_LABEL: Record<string, string> = { chat: 'Chat', execution: 'Site execution', inventory: 'Furniture inventory', procurement: 'Procurement', deliverable: 'Projects', task: 'Tasks', leave: 'Leave', attendance: 'Attendance', content: 'Content', other: 'new' };
+const CATEGORY_LABEL: Record<string, string> = { chat: 'Chat', execution: 'Site execution', inventory: 'Factory inventory', procurement: 'Procurement', deliverable: 'Projects', task: 'Tasks', leave: 'Leave', attendance: 'Attendance', content: 'Content', other: 'new' };
 
 function Notifications() {
   const nav = useNavigate();

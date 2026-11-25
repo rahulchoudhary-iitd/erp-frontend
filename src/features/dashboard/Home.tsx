@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Armchair, ArrowRight, CalendarCheck, CheckCircle2, ClipboardCheck, Clock, FolderKanban, HardHat, Package, PartyPopper, Receipt, Palette, Plane, Plus, Sparkles, Timer, Truck, Users } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CalendarCheck, CheckCircle2, ClipboardCheck, Clock, Factory, FolderKanban, HardHat, Package, PartyPopper, Receipt, Palette, Plane, Plus, Sparkles, Timer, Truck, Users } from 'lucide-react';
 import { Link, Navigate } from 'react-router-dom';
 import { StatusBadge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -28,7 +28,7 @@ function AttentionRow({ to, icon: I, label, n, tone = 'warn' }: { to: string; ic
 /** One business line at a glance: deliverable health, plus the queues that belong to that line only. */
 const LINE_LOOK: Record<string, { icon: any; blurb: string; ring: string; chip: string }> = {
   studio: { icon: Palette, blurb: 'Design & drawings', ring: 'from-indigo-500 to-violet-500', chip: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300' },
-  furniture: { icon: Armchair, blurb: 'Workshop & materials', ring: 'from-amber-500 to-orange-500', chip: 'bg-amber-500/10 text-amber-600 dark:text-amber-300' },
+  furniture: { icon: Factory, blurb: 'Production & materials', ring: 'from-amber-500 to-orange-500', chip: 'bg-amber-500/10 text-amber-600 dark:text-amber-300' },
   execution: { icon: HardHat, blurb: 'Sites & delivery', ring: 'from-sky-500 to-cyan-500', chip: 'bg-sky-500/10 text-sky-600 dark:text-sky-300' },
 };
 

@@ -260,7 +260,7 @@ function CostTab({ projectId }: { projectId: string }) {
 }
 
 /** business line -> the module that runs it */
-const BUDGET_LINES: Array<[string, string, string]> = [['studio', 'Studio budget', 'studio'], ['furniture', 'Furniture budget', 'inventory'], ['execution', 'Execution budget', 'execution']];
+const BUDGET_LINES: Array<[string, string, string]> = [['studio', 'Studio budget', 'studio'], ['furniture', 'Factory budget', 'inventory'], ['execution', 'Execution budget', 'execution']];
 
 function EditProject({ p, open, onClose }: { p: any; open: boolean; onClose: () => void }) {
   const { hasModule } = useAuth();

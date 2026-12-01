@@ -366,6 +366,7 @@ export function PoDetail() {
   const [closeMode, setCloseMode] = useState<'reorder' | 'not_needed'>('reorder');
   const [closeReason, setCloseReason] = useState('');
   const [editCharges, setEditCharges] = useState<Charge[] | null>(null);
+  const [editTerms, setEditTerms] = useState<string | null>(null);
   const [chargeReason, setChargeReason] = useState('');
   const [editRound, setEditRound] = useState('');
   const [ret, setRet] = useState<Record<string, string> | null>(null);
@@ -382,6 +383,11 @@ export function PoDetail() {
   const closeLine = useMutation({
     mutationFn: () => api.post(`/procurement/orders/${id}/lines/${closing.id}/close`, { mode: closeMode, reason: closeReason.trim() || undefined }),
     onSuccess: () => { toast.success('Line closed', closeMode === 'reorder' ? 'The quantity is open on the purchase request to order again.' : 'The quantity is no longer being bought.'); setClosing(null); refresh(); },
+    onError: (e) => toast.error(e),
+  });
+  const saveTerms = useMutation({
+    mutationFn: () => api.put(`/procurement/orders/${id}/terms`, { terms: editTerms ?? '' }),
+    onSuccess: () => { toast.success('Terms saved'); setEditTerms(null); refresh(); },
     onError: (e) => toast.error(e),
   });
   const saveCharges = useMutation({
@@ -411,6 +417,7 @@ export function PoDetail() {
   });
   if (!po) return <Skeleton className="h-96" />;
   const open = po.status === 'approved' || po.status === 'partially_received';
+  const canEditTerms = po.status !== 'cancelled' && can('procurement.approve', 'procurement.order');
   const canEditCharges = !['cancelled', 'fully_received', 'closed'].includes(po.status) && can('procurement.approve', 'procurement.order');
   const canCloseLines = open && can('procurement.approve', 'procurement.order');
   const closedValue = po.lines.reduce((a: number, l: any) => a + (l.closedQty ?? 0) * l.unitPrice, 0) - (po.creditTotal ?? 0);
@@ -460,7 +467,7 @@ export function PoDetail() {
               <tr className="print:hidden"><td colSpan={span} className="py-2 text-right font-semibold">Payable</td><td className="py-2 text-right font-semibold tabular">{money(po.payable)}</td></tr>
             </>}</tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
-        {po.terms && <div className="mt-6 border-t pt-4"><p className="text-xs font-semibold uppercase text-muted">Terms and conditions</p><p className="mt-1 whitespace-pre-line text-sm">{po.terms}</p></div>}
+        {(po.terms || canEditTerms) && <div className={`mt-6 border-t pt-4 ${po.terms ? '' : 'print:hidden'}`}><div className="flex items-center justify-between"><p className="text-xs font-semibold uppercase text-muted">Terms and conditions</p>{canEditTerms && <button type="button" className="flex items-center gap-1 text-xs text-brand hover:underline print:hidden" onClick={() => setEditTerms(po.terms ?? '')}><Pencil className="h-3 w-3" />{po.terms ? 'Edit' : 'Add terms'}</button>}</div>{po.terms ? <p className="mt-1 whitespace-pre-line text-sm">{po.terms}</p> : <p className="mt-1 text-sm text-muted print:hidden">No terms on this order.</p>}</div>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
       </Card>
       <div className="mx-auto mt-5 max-w-4xl space-y-5 print:hidden">
@@ -508,6 +515,10 @@ export function PoDetail() {
           <Timeline items={po.history} />
         </Card>
       </div>
+      <Modal open={editTerms !== null} onOpenChange={(o) => !o && setEditTerms(null)} title="Terms and conditions" description={`${po.poNumber}: printed at the bottom of this purchase order. Only this order is changed.`}
+        footer={<><Button variant="ghost" onClick={() => setEditTerms(null)}>Back</Button><Button loading={saveTerms.isPending} onClick={() => saveTerms.mutate()}>Save terms</Button></>}>
+        <Textarea rows={8} autoFocus value={editTerms ?? ''} onChange={(ev) => setEditTerms(ev.target.value)} placeholder={'e.g.\n1. Payment within 30 days of receipt of goods.\n2. Rejected goods will be returned at the vendor\'s cost.'} />
+      </Modal>
       <Modal open={!!editCharges} onOpenChange={(o) => !o && setEditCharges(null)} title="Flat charges and round off" description={`${po.poNumber}: delivery, insurance and similar. They are spread over the items by value into the cost of what is received.`}
         footer={<><Button variant="ghost" onClick={() => setEditCharges(null)}>Back</Button><Button loading={saveCharges.isPending} disabled={!roundOk(editRound)} onClick={() => saveCharges.mutate()}>Save charges</Button></>}>
         <div className="space-y-4 text-sm">

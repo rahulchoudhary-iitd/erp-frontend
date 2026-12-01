@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClipboardList, PackageCheck, PackageX, Plus, Repeat2, Trash2, Truck, Undo2, Upload } from 'lucide-react';
+import { ClipboardList, PackageCheck, PackageX, Plus, Repeat2, Search, Trash2, Truck, Undo2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useDebounced } from '@/lib/hooks';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -79,8 +80,10 @@ function RequestsTab() {
   const [mine, setMine] = useState(false);
   const [actionable, setActionable] = useState(sp.get('actionable') === 'true');
   const [page, setPage] = useState(1);
+  const [q, setQ] = useState('');
+  const dq = useDebounced(q);
   const [pf, setPf] = useState({ plantId: '', storeId: '' });
-  const { data, isLoading } = useQuery({ queryKey: ['mreq', status, mine, actionable, pf, page], queryFn: () => api.get('/inventory/requests', { status, mine, actionable, plantId: pf.plantId || undefined, storeId: pf.storeId || undefined, page, limit: 25 }), placeholderData: (p) => p });
+  const { data, isLoading } = useQuery({ queryKey: ['mreq', status, mine, actionable, pf, page, dq], queryFn: () => api.get('/inventory/requests', { q: dq.trim() || undefined, status, mine, actionable, plantId: pf.plantId || undefined, storeId: pf.storeId || undefined, page, limit: 25 }), placeholderData: (p) => p });
   const cols = [
     { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">REQ-{String(getValue()).padStart(4, '0')}</span> },
     { header: 'For', accessorKey: 'deliverableName', cell: ({ row: { original: r } }: any) => <div><p className="font-medium">{r.deliverableName ?? r.projectName}</p>{r.deliverableName && <p className="text-xs text-muted">{r.projectName}</p>}</div> },
@@ -93,7 +96,7 @@ function RequestsTab() {
   ];
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-3"><PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} /><div className="w-44"><Select allowEmpty emptyLabel="Any status" placeholder="Any status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending', 'approved', 'rejected', 'cancelled'].map((s) => ({ value: s, label: REQ_STATUS_LABEL[s] }))} /></div>
+      <div className="mb-4 flex flex-wrap items-center gap-3"><div className="w-64"><Input leading={<Search />} placeholder="Search request #, project, item…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div><PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} /><div className="w-44"><Select allowEmpty emptyLabel="Any status" placeholder="Any status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending', 'approved', 'rejected', 'cancelled'].map((s) => ({ value: s, label: REQ_STATUS_LABEL[s] }))} /></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Mine only</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={actionable} onChange={(e) => setActionable(e.target.checked)} />Still to fulfil</label></div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={(r: any) => nav(`/inventory/requests/${idOf(r)}`)} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: ClipboardList, title: 'No material requests', description: 'Request material for a deliverable you own.' }} />
     </>

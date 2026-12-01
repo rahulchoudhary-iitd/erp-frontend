@@ -8,7 +8,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { Confirm, Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { Avatar, EmptyState, PageHeader, Skeleton } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
@@ -76,12 +76,12 @@ export function SettingsPage() {
   const manage = can('settings.manage');
   const { data } = useQuery({ queryKey: ['enterprise'], queryFn: () => api.get('/enterprise') });
   const [f, setF] = useState<any>(null);
-  useEffect(() => { if (data) setF({ name: data.name, addressLine1: data.addressLine1 ?? '', city: data.city ?? '', state: data.state ?? '', pincode: data.pincode ?? '', gstNumber: data.gstNumber ?? '', contactEmail: data.contactEmail ?? '', contactPhone: data.contactPhone ?? '', color: data.branding?.primaryColor ?? '#4f46e5', logoUrl: data.branding?.logoUrl ?? '', ...data.settings }); }, [data]);
+  useEffect(() => { if (data) setF({ name: data.name, legalName: data.legalName ?? '', addressLine1: data.addressLine1 ?? '', city: data.city ?? '', state: data.state ?? '', pincode: data.pincode ?? '', gstNumber: data.gstNumber ?? '', contactEmail: data.contactEmail ?? '', contactPhone: data.contactPhone ?? '', color: data.branding?.primaryColor ?? '#4f46e5', logoUrl: data.branding?.logoUrl ?? '', ...data.settings }); }, [data]);
   const save = useMutation({
     mutationFn: () => api.patch('/enterprise', {
-      name: f.name, addressLine1: f.addressLine1 || undefined, city: f.city || undefined, state: f.state || undefined, pincode: f.pincode || undefined, gstNumber: f.gstNumber || undefined, contactEmail: f.contactEmail || undefined, contactPhone: f.contactPhone || undefined,
+      name: f.name, legalName: (f.legalName ?? '').trim(), addressLine1: f.addressLine1 || undefined, city: f.city || undefined, state: f.state || undefined, pincode: f.pincode || undefined, gstNumber: f.gstNumber || undefined, contactEmail: f.contactEmail || undefined, contactPhone: f.contactPhone || undefined,
       branding: { primaryColor: f.color, logoUrl: f.logoUrl || undefined },
-      settings: { timezone: f.timezone, currency: f.currency, locale: f.locale, poPrefix: f.poPrefix, invoicePrefix: f.invoicePrefix, standardHoursPerDay: +f.standardHoursPerDay, standardDaysPerMonth: +f.standardDaysPerMonth, defaultTaxPercent: +f.defaultTaxPercent, poApprovalThreshold: +f.poApprovalThreshold },
+      settings: { timezone: f.timezone, currency: f.currency, locale: f.locale, poPrefix: f.poPrefix, invoicePrefix: f.invoicePrefix, standardHoursPerDay: +f.standardHoursPerDay, standardDaysPerMonth: +f.standardDaysPerMonth, defaultTaxPercent: +f.defaultTaxPercent, poApprovalThreshold: +f.poApprovalThreshold, poTerms: (f.poTerms ?? '').trim() },
     }),
     onSuccess: async () => { toast.success('Settings saved'); qc.invalidateQueries({ queryKey: ['enterprise'] }); await refresh(); }, onError: (e) => toast.error(e),
   });
@@ -94,7 +94,8 @@ export function SettingsPage() {
       <Tabs defaultValue="profile">
         <TabsList><TabsTrigger value="profile"><Building className="h-4 w-4" />Company</TabsTrigger><TabsTrigger value="brand"><Palette className="h-4 w-4" />Branding</TabsTrigger><TabsTrigger value="rules">Business rules</TabsTrigger></TabsList>
         <TabsContent value="profile"><Card><CardBody className="grid gap-4 sm:grid-cols-2">
-          <Field label="Company name" className="sm:col-span-2"><Input disabled={d} value={f.name} onChange={set('name')} /></Field>
+          <Field label="Company name" hint="The name people see in the app"><Input disabled={d} value={f.name} onChange={set('name')} /></Field>
+          <Field label="Official name" hint="Registered / legal name. Printed on purchase orders instead of the company name."><Input disabled={d} value={f.legalName} onChange={set('legalName')} placeholder={f.name} /></Field>
           <Field label="Address" className="sm:col-span-2"><Input disabled={d} value={f.addressLine1} onChange={set('addressLine1')} /></Field>
           <Field label="City"><Input disabled={d} value={f.city} onChange={set('city')} /></Field><Field label="State"><Input disabled={d} value={f.state} onChange={set('state')} /></Field>
           <Field label="PIN code"><Input disabled={d} value={f.pincode} onChange={set('pincode')} /></Field><Field label="GSTIN" hint="Printed on purchase orders and invoices"><Input disabled={d} value={f.gstNumber} onChange={set('gstNumber')} /></Field>
@@ -117,6 +118,7 @@ export function SettingsPage() {
           <Field label="Default tax rate %"><Input type="number" disabled={d} value={f.defaultTaxPercent} onChange={set('defaultTaxPercent')} /></Field>
           <Field label="Purchase order prefix"><Input disabled={d} value={f.poPrefix} onChange={set('poPrefix')} /></Field><Field label="Invoice prefix"><Input disabled={d} value={f.invoicePrefix} onChange={set('invoicePrefix')} /></Field>
           <Field label="PO auto-approval limit" hint="Orders up to this value need no approval. 0 = every order needs approval."><Input type="number" min="0" disabled={d} value={f.poApprovalThreshold} onChange={set('poApprovalThreshold')} /></Field>
+          <Field label="Default purchase order terms and conditions" hint="Pre-filled on every new purchase order, where it can be changed. Printed at the bottom of the PO." className="sm:col-span-2"><Textarea rows={5} disabled={d} value={f.poTerms ?? ''} onChange={set('poTerms')} placeholder={'e.g.\n1. Payment within 30 days of receipt of goods.\n2. Goods must match the specification; rejected goods will be returned.'} /></Field>
           <div className="grid grid-cols-2 gap-4"><Field label="Hours / day" hint="Costs monthly & daily wages"><Input type="number" disabled={d} value={f.standardHoursPerDay} onChange={set('standardHoursPerDay')} /></Field><Field label="Days / month"><Input type="number" disabled={d} value={f.standardDaysPerMonth} onChange={set('standardDaysPerMonth')} /></Field></div>
         </CardBody></Card></TabsContent>
       </Tabs>

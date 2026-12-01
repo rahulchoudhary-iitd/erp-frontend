@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, Check, FileText, PackageX, Pencil, Plus, Repeat, RotateCcw, Search, Trash2, Undo2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -240,6 +240,10 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [expected, setExpected] = useState('');
   const [notes, setNotes] = useState('');
+  const [terms, setTerms] = useState('');
+  const ent = useQuery({ queryKey: ['enterprise'], queryFn: () => api.get<any>('/enterprise'), enabled: open });
+  // the company's standard terms are the starting point; they can be changed for this order
+  useEffect(() => { if (open && ent.data) setTerms(ent.data.settings?.poTerms ?? ''); }, [open, ent.data]);
   const [charges, setCharges] = useState<Charge[]>([]);
   const [roundOff, setRoundOff] = useState('');
   const { data: allocs } = useQuery({ queryKey: ['allocations', vendorId], queryFn: () => api.get<any[]>('/procurement/allocations', { vendorId }), enabled: open && !!vendorId });
@@ -249,7 +253,7 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const extra = chargesOut(charges).reduce((s, c) => s + c.amount, 0);
   const round = +roundOff || 0;
   const total = goods + extra + round;
-  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), roundOff: round || undefined, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
+  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), roundOff: round || undefined, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined, terms }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{(extra > 0 || round !== 0) && <>Goods {money(goods)}{extra > 0 && <> + charges {money(extra)}</>}{round !== 0 && <> {round > 0 ? '+' : '−'} round off {money(Math.abs(round))}</>} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length || !roundOk(roundOff)} onClick={() => m.mutate()}>Create PO</Button></>}>
       <div className="space-y-4">
@@ -263,6 +267,7 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Field label="Flat charges and round off" hint="Delivery, insurance and similar - optional"><ChargesEditor value={charges} onChange={setCharges} roundOff={roundOff} onRoundOff={setRoundOff} base={goods} /></Field>
         <Field label="Expected date" hint="Goods are received into the central store"><Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></Field>
         <Field label="Notes"><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        <Field label="Terms and conditions" hint="Printed on the purchase order. Starts from the company's standard terms (Settings)."><Textarea rows={4} value={terms} onChange={(e) => setTerms(e.target.value)} /></Field>
       </div>
     </Modal>
   );
@@ -422,10 +427,13 @@ export function PoDetail() {
   // GST breakup: lines quoted with GST on top split into taxable value and tax; older lines are GST-inclusive with no split
   const gstLines = po.lines.filter((l: any) => l.gstPercent > 0);
   const hasGst = gstLines.length > 0;
-  const taxable = (l: any) => l.basePrice * l.qty;
-  const gstByRate = [...new Set(gstLines.map((l: any) => l.gstPercent))].sort((a: any, b: any) => a - b).map((rate: any) => { const ls = gstLines.filter((l: any) => l.gstPercent === rate); const base = ls.reduce((a: number, l: any) => a + taxable(l), 0); return { rate, base, tax: ls.reduce((a: number, l: any) => a + l.lineTotal, 0) - base }; });
+  const taxable = (l: any) => Math.round(l.basePrice * l.qty * 100) / 100;
+  const rates = [...new Set(gstLines.map((l: any) => l.gstPercent))].sort((x: any, y: any) => x - y);
+  // Total = goods before GST; GST = what is left of the goods value, so the figures always add up to the order total
+  const goodsExGst = po.lines.reduce((a: number, l: any) => a + (l.gstPercent > 0 ? taxable(l) : l.lineTotal), 0);
+  const gstTotal = (po.goodsTotal ?? 0) - goodsExGst;
+  const cartage = po.chargesTotal ?? 0;
   const span = hasGst ? 4 : 3;
-  const gstTotal = gstByRate.reduce((a, g) => a + g.tax, 0);
   const buyerAddress = [e.addressLine1, e.addressLine2, [e.city, e.state].filter(Boolean).join(', ') + (e.pincode ? ` ${e.pincode}` : ''), e.country].map((x) => (x ?? '').trim()).filter(Boolean).join('\n');
   return (
     <>
@@ -436,27 +444,23 @@ export function PoDetail() {
           {canReturn && !recv && <Button variant="outline" onClick={() => { setRet(Object.fromEntries(po.lines.map((l: any) => [l.id, '']))); setRetMode('replace'); setRetReason(''); setRetNote(''); setRetCharges([]); setRetRound(''); }}><PackageX />Return to vendor</Button>}
           {open && can('procurement.receive') && !recv && <Button onClick={() => setRecv(Object.fromEntries(po.lines.map((l: any) => [l.id, String(l.pending)])))}>Receive goods</Button>}</>} /></div>
       <Card className="mx-auto max-w-4xl p-8 print:border-0 print:shadow-none">
-        <div className="flex justify-between"><div><p className="text-xl font-semibold">{e.legalName || e.name}</p>{e.legalName && e.name && e.legalName !== e.name && <p className="text-sm text-muted">{e.name}</p>}{buyerAddress && <p className="whitespace-pre-line text-sm text-muted">{buyerAddress}</p>}{e.gstNumber && <p className="text-sm text-muted">GST {e.gstNumber}</p>}{(e.contactPhone || e.contactEmail) && <p className="text-sm text-muted">{[e.contactPhone, e.contactEmail].filter(Boolean).join(' · ')}</p>}</div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">PURCHASE ORDER</p><p className="text-sm text-muted">{po.poNumber} · {fmtDate(po.createdAt)}</p></div></div>
+        <div className="flex justify-between"><div><p className="text-xl font-semibold">{e.legalName || e.name}</p>{buyerAddress && <p className="whitespace-pre-line text-sm text-muted">{buyerAddress}</p>}{e.gstNumber && <p className="text-sm text-muted">GST {e.gstNumber}</p>}{(e.contactPhone || e.contactEmail) && <p className="text-sm text-muted">{[e.contactPhone, e.contactEmail].filter(Boolean).join(' · ')}</p>}</div><div className="text-right"><p className="text-2xl font-semibold tracking-tight">PURCHASE ORDER</p><p className="text-sm text-muted">{po.poNumber} · {fmtDate(po.createdAt)}</p></div></div>
         <div className="mt-6 grid gap-6 sm:grid-cols-2"><div><p className="text-xs font-semibold uppercase text-muted">Vendor</p><p className="font-medium">{v.name}</p><p className="whitespace-pre-line text-sm text-muted">{v.address}</p>{v.gstNumber && <p className="text-sm text-muted">GST {v.gstNumber}</p>}{(v.contactPhone || v.contactEmail) && <p className="text-sm text-muted">{[v.contactPhone, v.contactEmail].filter(Boolean).join(' · ')}</p>}</div><div><p className="text-xs font-semibold uppercase text-muted">Deliver to</p><p className="font-medium">{po.deliverToName}</p>{po.expectedDate && <p className="text-sm text-muted">Expected {fmtDate(po.expectedDate)}</p>}</div></div>
         <table className="mt-6 w-full text-sm"><thead className="border-y text-left text-xs uppercase text-muted"><tr><th className="py-2">Item</th><th className="py-2 text-right">Qty</th><th className="py-2 text-right">Rate</th>{hasGst && <th className="py-2 text-right">GST</th>}<th className="py-2 text-right">Amount</th>{recv && <th className="py-2 text-right print:hidden">Receive now</th>}<th className="py-2 text-right print:hidden">Received</th></tr></thead>
           <tbody className="divide-y">{po.lines.map((l: any) => <tr key={l.id}><td className="py-2.5 font-medium">{l.itemName}</td><td className="py-2.5 text-right tabular">{num(l.qty)} {l.unit}</td><td className="py-2.5 text-right tabular">{money(l.gstPercent > 0 ? l.basePrice : l.unitPrice)}</td>{hasGst && <td className="py-2.5 text-right tabular">{l.gstPercent > 0 ? <>{num(l.gstPercent)}%<span className="block text-xs text-muted">{money(l.lineTotal - taxable(l))}</span></> : <span className="text-muted">—</span>}</td>}<td className="py-2.5 text-right tabular">{money(l.lineTotal)}</td>{recv && <td className="py-2.5 text-right print:hidden">{l.pending > 0 ? <Input className="ml-auto h-8 w-24 text-right" type="number" min="0" step="any" value={recv[l.id]} onChange={(ev) => setRecv({ ...recv, [l.id]: ev.target.value })} /> : <span className="text-xs text-muted">{l.status === 'closed' ? 'Closed' : 'Done'}</span>}</td>}<td className="py-2.5 text-right tabular text-muted print:hidden">{num(l.held)}</td></tr>)}</tbody>
           <tfoot>
-            {hasGst && <>
-              <tr className="border-t"><td colSpan={span} className="py-1.5 text-right text-muted">Taxable value</td><td className="py-1.5 text-right tabular">{money(gstByRate.reduce((a, g) => a + g.base, 0) + po.lines.filter((l: any) => !(l.gstPercent > 0)).reduce((a: number, l: any) => a + l.lineTotal, 0))}</td></tr>
-              {gstByRate.map((g) => <tr key={g.rate}><td colSpan={span} className="py-1 text-right text-muted">GST @ {num(g.rate)}% on {money(g.base)}</td><td className="py-1 text-right tabular">{money(g.tax)}</td></tr>)}
-              {gstByRate.length > 1 && <tr><td colSpan={span} className="py-1 text-right text-muted">Total GST</td><td className="py-1 text-right tabular">{money(gstTotal)}</td></tr>}
-            </>}
-            {((po.charges?.length ?? 0) > 0 || po.roundOff) && <>
-              <tr className="border-t"><td colSpan={span} className="py-2 text-right text-muted">{hasGst ? 'Goods (incl. GST)' : 'Goods'}</td><td className="py-2 text-right tabular">{money(po.goodsTotal)}</td></tr>
-              {po.charges.map((c: any) => <tr key={c.id}><td colSpan={span} className="py-1 text-right text-muted">{CHARGE_LABEL[c.type] ?? c.type}{c.note ? ` (${c.note})` : ''}</td><td className="py-1 text-right tabular">{money(c.amount)}</td></tr>)}
-              {!!po.roundOff && <tr><td colSpan={span} className="py-1 text-right text-muted">Round off</td><td className="py-1 text-right tabular">{po.roundOff < 0 ? '−' : ''}{money(Math.abs(po.roundOff))}</td></tr>}
-            </>}
-            <tr className="border-t"><td colSpan={span} className="py-3 text-right font-semibold">Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr>
+            <tr className="border-t"><td colSpan={span} className="py-1.5 text-right text-muted">Total</td><td className="py-1.5 text-right tabular">{money(goodsExGst)}</td></tr>
+            <tr><td colSpan={span} className="py-1 text-right text-muted">Cartage{po.charges?.length ? <span className="text-xs"> ({po.charges.map((c: any) => CHARGE_LABEL[c.type] ?? c.type).join(', ')})</span> : ''}</td><td className="py-1 text-right tabular">{money(cartage)}</td></tr>
+            <tr className="border-t"><td colSpan={span} className="py-1.5 text-right font-medium">Sub total</td><td className="py-1.5 text-right font-medium tabular">{money(goodsExGst + cartage)}</td></tr>
+            <tr><td colSpan={span} className="py-1 text-right text-muted">GST{rates.length ? ` (${rates.map((r: any) => `${num(r)}%`).join(', ')})` : ''}</td><td className="py-1 text-right tabular">{money(gstTotal)}</td></tr>
+            {!!po.roundOff && <tr><td colSpan={span} className="py-1 text-right text-muted">Round off</td><td className="py-1 text-right tabular">{po.roundOff < 0 ? '−' : ''}{money(Math.abs(po.roundOff))}</td></tr>}
+            <tr className="border-t"><td colSpan={span} className="py-3 text-right font-semibold">Grand Total</td><td className="py-3 text-right text-lg font-semibold tabular">{money(po.totalAmount)}</td></tr>
             {Math.abs(po.creditTotal ?? 0) > 0.005 && <>
               <tr className="print:hidden"><td colSpan={span} className="py-1 text-right text-muted">Returns (net of return charges)</td><td className="py-1 text-right tabular">{po.creditTotal > 0 ? '−' : '+'}{money(Math.abs(po.creditTotal))}</td></tr>
               <tr className="print:hidden"><td colSpan={span} className="py-2 text-right font-semibold">Payable</td><td className="py-2 text-right font-semibold tabular">{money(po.payable)}</td></tr>
             </>}</tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
+        {po.terms && <div className="mt-6 border-t pt-4"><p className="text-xs font-semibold uppercase text-muted">Terms and conditions</p><p className="mt-1 whitespace-pre-line text-sm">{po.terms}</p></div>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
       </Card>
       <div className="mx-auto mt-5 max-w-4xl space-y-5 print:hidden">

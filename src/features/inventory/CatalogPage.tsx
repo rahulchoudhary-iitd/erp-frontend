@@ -80,12 +80,13 @@ function ItemsTab() {
   const [cat, setCat] = useState('');
   const [grp, setGrp] = useState('');
   const [q, setQ] = useState('');
+  const [kind, setKind] = useState('');
   const [sel, setSel] = useState<string[]>([]);
   const [moving, setMoving] = useState(false);
   const [movingCat, setMovingCat] = useState<any | null>(null);
   const dq = useDebounced(q);
   const t = useQuery({ queryKey: ['inv-tree'], queryFn: () => api.get<any[]>('/inventory/tree') });
-  const stock = useQuery({ queryKey: ['stock', 'catalog', grp, cat, dq], queryFn: () => api.get('/inventory/stock', { groupId: grp || undefined, categoryId: cat || undefined, q: dq || undefined, limit: 200, includeInactive: true }) });
+  const stock = useQuery({ queryKey: ['stock', 'catalog', grp, cat, dq, kind], queryFn: () => api.get('/inventory/stock', { groupId: grp || undefined, categoryId: cat || undefined, kind: kind || undefined, q: dq || undefined, limit: 200, includeInactive: true }) });
   const groups = t.data ?? [];
   const rows: any[] = stock.data?.items ?? [];
   const allSel = !!rows.length && rows.every((r) => sel.includes(r.id));
@@ -98,12 +99,12 @@ function ItemsTab() {
         {groups.map((g) => <div key={g.id} className="mt-2"><button onClick={() => { setGrp(g.id); setCat(''); }} className={`w-full rounded-lg px-2.5 py-1 text-left text-xs font-semibold uppercase tracking-wide ${grp === g.id && !cat ? 'bg-brand-soft text-brand-strong' : 'text-muted hover:bg-surface-2'}`}>{g.name}</button>{g.categories.map((c: any) => <div key={c.id} className="group/cat flex items-center"><button onClick={() => { setGrp(g.id); setCat(c.id); }} className={`min-w-0 flex-1 truncate rounded-lg px-2.5 py-1.5 text-left text-sm ${cat === c.id ? 'bg-brand-soft font-medium text-brand-strong' : 'hover:bg-surface-2'}`}>{c.name}</button><Button size="icon-sm" variant="ghost" className="opacity-0 focus:opacity-100 group-hover/cat:opacity-100" title="Move to another group" onClick={() => setMovingCat({ ...c, groupId: g.id })}><FolderInput /></Button></div>)}</div>)}
       </Card>
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-3"><div className="w-56"><Input leading={<Search />} placeholder="Search items or SKU…" value={q} onChange={(e) => setQ(e.target.value)} /></div><GroupCategoryFilter value={{ groupId: grp, categoryId: cat }} onChange={(v) => { setGrp(v.groupId); setCat(v.categoryId); }} /></div><Button onClick={() => setEditing({})} disabled={!groups.some((g) => g.categories.length)}><Plus />New item</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-3"><div className="w-56"><Input leading={<Search />} placeholder="Search items or SKU…" value={q} onChange={(e) => setQ(e.target.value)} /></div><GroupCategoryFilter value={{ groupId: grp, categoryId: cat }} onChange={(v) => { setGrp(v.groupId); setCat(v.categoryId); }} /><div className="w-40"><Select value={kind} onChange={setKind} options={[{ value: '', label: 'Tools & materials' }, { value: 'tools', label: 'Tools only' }, { value: 'materials', label: 'Materials only' }]} /></div></div><Button onClick={() => setEditing({})} disabled={!groups.some((g) => g.categories.length)}><Plus />New item</Button></div>
         {!!sel.length && <div className="flex items-center gap-3 rounded-xl border bg-brand-soft/50 px-4 py-2 text-sm"><span className="font-medium">{sel.length} selected</span><Button size="sm" onClick={() => setMoving(true)}><FolderInput />Move to category</Button><Button size="sm" variant="ghost" onClick={() => setSel([])}>Clear</Button></div>}
         <DataTable loading={stock.isLoading} data={rows} empty={{ title: "No items", description: "Create a group and category, then add items — or import a spreadsheet." }}
           columns={[
             { id: 's', enableSorting: false, header: () => <input type="checkbox" aria-label="Select all" checked={allSel} onChange={() => setSel(allSel ? [] : rows.map((r) => r.id))} />, cell: ({ row: { original: i } }: any) => <input type="checkbox" aria-label={`Select ${i.name}`} checked={sel.includes(i.id)} onChange={() => toggle(i.id)} /> },
-            { header: 'Item', accessorKey: 'name', cell: ({ row: { original: i } }: any) => <div><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.group} › {i.category}{i.sku ? ` · ${i.sku}` : ''}</p></div> },
+            { header: 'Item', accessorKey: 'name', cell: ({ row: { original: i } }: any) => <div><p className="flex items-center gap-2 font-medium">{i.name}{i.isTool && <Badge tone="info">Tool</Badge>}</p><p className="text-xs text-muted">{i.group} › {i.category}{i.sku ? ` · ${i.sku}` : ''}</p></div> },
             { header: 'Unit', accessorKey: 'unit' },
             { header: 'Reorder at', accessorKey: 'reorderLevel', cell: ({ getValue }: any) => <span className="tabular text-muted">{getValue() ?? '—'}</span> },
             { header: 'In stock', accessorKey: 'qty', cell: ({ getValue }: any) => <span className="tabular">{num(getValue())}</span> },

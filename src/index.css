@@ -43,8 +43,10 @@
   .skeleton { @apply relative overflow-hidden rounded-md bg-surface-2; }
   .skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(var(--fg) / 0.06), transparent); animation: shimmer 1.4s infinite; }
 }
+/* a zero page margin stops the browser printing its own header and footer (page URL, date, title); the body padding puts the margin back */
+@page { size: A4; margin: 0; }
 @media print {
-  body { background: #fff !important; color: #000 !important; }
+  body { background: #fff !important; color: #000 !important; padding: 12mm 14mm; }
   .no-print { display: none !important; }
   .print-only { display: block !important; }
   .card { box-shadow: none !important; border-color: #ddd !important; }

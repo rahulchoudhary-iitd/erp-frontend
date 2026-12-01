@@ -253,7 +253,7 @@ function NewPo({ open, onClose }: { open: boolean; onClose: () => void }) {
   const extra = chargesOut(charges).reduce((s, c) => s + c.amount, 0);
   const round = +roundOff || 0;
   const total = goods + extra + round;
-  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), roundOff: round || undefined, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined, terms }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
+  const m = useMutation({ mutationFn: () => api.post('/procurement/orders', { vendorId, charges: chargesOut(charges), roundOff: round || undefined, allocations: chosen.map((a) => ({ prId: a.prId, lineId: a.lineId, quoteId: a.quoteId })), expectedDate: expected || undefined, notes: notes || undefined, terms: terms.trim() === (ent.data?.settings?.poTerms ?? '').trim() ? undefined : terms }), onSuccess: (po: any) => { toast.success('Purchase order created'); qc.invalidateQueries({ queryKey: ['pos'] }); qc.invalidateQueries({ queryKey: ['allocations'] }); onClose(); nav(`/procurement/orders/${idOf(po)}`); }, onError: (e) => toast.error(e) });
   return (
     <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="New purchase order" description="Combine approved allocations for one vendor. A purchase order always needs approval before goods can be received." footer={<><span className="mr-auto text-sm text-muted">{(extra > 0 || round !== 0) && <>Goods {money(goods)}{extra > 0 && <> + charges {money(extra)}</>}{round !== 0 && <> {round > 0 ? '+' : '−'} round off {money(Math.abs(round))}</>} · </>}Total <b className="tabular text-fg">{money(total)}</b></span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length || !roundOk(roundOff)} onClick={() => m.mutate()}>Create PO</Button></>}>
       <div className="space-y-4">
@@ -367,6 +367,7 @@ export function PoDetail() {
   const [closeReason, setCloseReason] = useState('');
   const [editCharges, setEditCharges] = useState<Charge[] | null>(null);
   const [editTerms, setEditTerms] = useState<string | null>(null);
+  const stdTerms: string = useQuery({ queryKey: ['enterprise'], queryFn: () => api.get<any>('/enterprise') }).data?.settings?.poTerms ?? '';
   const [chargeReason, setChargeReason] = useState('');
   const [editRound, setEditRound] = useState('');
   const [ret, setRet] = useState<Record<string, string> | null>(null);
@@ -467,7 +468,7 @@ export function PoDetail() {
               <tr className="print:hidden"><td colSpan={span} className="py-2 text-right font-semibold">Payable</td><td className="py-2 text-right font-semibold tabular">{money(po.payable)}</td></tr>
             </>}</tfoot></table>
         {po.notes && <p className="mt-4 text-sm text-muted">{po.notes}</p>}
-        {(po.terms || canEditTerms) && <div className={`mt-6 border-t pt-4 ${po.terms ? '' : 'print:hidden'}`}><div className="flex items-center justify-between"><p className="text-xs font-semibold uppercase text-muted">Terms and conditions</p>{canEditTerms && <button type="button" className="flex items-center gap-1 text-xs text-brand hover:underline print:hidden" onClick={() => setEditTerms(po.terms ?? '')}><Pencil className="h-3 w-3" />{po.terms ? 'Edit' : 'Add terms'}</button>}</div>{po.terms ? <p className="mt-1 whitespace-pre-line text-sm">{po.terms}</p> : <p className="mt-1 text-sm text-muted print:hidden">No terms on this order.</p>}</div>}
+        {(po.terms || canEditTerms) && <div className={`mt-6 border-t pt-4 ${po.terms ? '' : 'print:hidden'}`}><div className="flex items-center justify-between"><p className="text-xs font-semibold uppercase text-muted">Terms and conditions</p>{canEditTerms && <button type="button" className="flex items-center gap-1 text-xs text-brand hover:underline print:hidden" onClick={() => setEditTerms(po.terms ?? stdTerms)}><Pencil className="h-3 w-3" />{po.terms ? 'Edit' : 'Add terms'}</button>}</div>{po.terms ? <p className="mt-1 whitespace-pre-line text-sm">{po.terms}</p> : <p className="mt-1 text-sm text-muted print:hidden">No terms on this order.</p>}</div>}
         {recv && <div className="mt-4 flex items-end gap-3 print:hidden"><Field label="Supplier invoice no."><Input value={invoiceNo} onChange={(ev) => setInvoiceNo(ev.target.value)} /></Field><Button loading={receive.isPending} onClick={() => receive.mutate()}>Confirm receipt</Button><Button variant="ghost" onClick={() => setRecv(null)}>Cancel</Button></div>}
       </Card>
       <div className="mx-auto mt-5 max-w-4xl space-y-5 print:hidden">

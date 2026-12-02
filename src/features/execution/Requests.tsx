@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, ClipboardList, Paperclip, PackageCheck, Plus, Scissors, Trash2, Truck, X } from 'lucide-react';
+import { AlertTriangle, Check, ClipboardList, MessageSquare, Paperclip, Store, PackageCheck, Plus, Reply, Scissors, Send, Trash2, Truck, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Badge, StatusBadge } from '@/components/ui/badge';
@@ -9,7 +9,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/menus';
 import { Avatar, PageHeader, Progress, Skeleton } from '@/components/ui/misc';
 import { Select } from '@/components/ui/select';
@@ -293,6 +293,130 @@ export function ReasonModal({ title, description, label = 'Reason', action, dest
 }
 
 // ----------------------------------------------------------------------------- detail
+/** The discussion on a site request: comments, and replies to them (a reply to a reply stays in the same thread). */
+function RequestDiscussion({ requestId }: { requestId: string }) {
+  const { me } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const key = ['exec-request-comments', requestId];
+  const { data, isLoading } = useQuery({ queryKey: key, queryFn: () => api.get<any[]>(`/execution/requests/${requestId}/comments`), refetchInterval: 15_000 });
+  const [text, setText] = useState('');
+  const [replying, setReplying] = useState<any | null>(null); // the comment or reply being answered
+  const send = useMutation({
+    mutationFn: () => api.post(`/execution/requests/${requestId}/comments`, { body: text.trim(), parentId: replying?.id }),
+    onSuccess: () => { setText(''); setReplying(null); qc.invalidateQueries({ queryKey: key }); },
+    onError: (e) => toast.error(e),
+  });
+  const all = data ?? [];
+  const roots = all.filter((c) => !c.parentId);
+  const repliesOf = (id: string) => all.filter((c) => c.parentId === id);
+  const Item = ({ c, reply }: { c: any; reply?: boolean }) => (
+    <div className="flex gap-3">
+      <Avatar name={c.authorName ?? '?'} size={reply ? 26 : 32} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm"><span className="font-medium">{c.authorName ?? 'Someone'}</span>{c.authorId === me?.user.id && <span className="ml-1 text-xs text-muted">(you)</span>}<span className="ml-2 text-xs text-muted">{fmtDateTime(c.createdAt)}</span></p>
+        <p className="mt-0.5 whitespace-pre-line break-words text-sm">{c.replyToName && <span className="font-medium text-brand">@{c.replyToName} </span>}{c.body}</p>
+        <button type="button" className="mt-1 inline-flex items-center gap-1 text-xs text-muted hover:text-fg" onClick={() => setReplying(c)}><Reply className="h-3 w-3" />Reply</button>
+      </div>
+    </div>
+  );
+  return (
+    <Card className="mt-5 p-5">
+      <p className="mb-4 flex items-center gap-2 text-sm font-semibold"><MessageSquare className="h-4 w-4" />Discussion{!!all.length && <span className="font-normal text-muted">({all.length})</span>}</p>
+      {isLoading ? <Skeleton className="h-16" /> : !roots.length ? <p className="text-sm text-muted">No comments yet. Ask a question or leave a note for the people on this request.</p> : (
+        <div className="space-y-5">{roots.map((c) => (
+          <div key={c.id} className="space-y-3">
+            <Item c={c} />
+            {repliesOf(c.id).length > 0 && <div className="ml-4 space-y-3 border-l pl-5">{repliesOf(c.id).map((x) => <Item key={x.id} c={x} reply />)}</div>}
+          </div>
+        ))}</div>
+      )}
+      <div className="mt-5 space-y-2 border-t pt-4">
+        {replying && <p className="flex items-center gap-2 text-xs text-muted"><Reply className="h-3 w-3" />Replying to <b className="text-fg">{replying.authorName}</b><span className="truncate">: {replying.body}</span><button type="button" className="ml-auto shrink-0 text-muted hover:text-fg" aria-label="Cancel reply" onClick={() => setReplying(null)}><X className="h-3.5 w-3.5" /></button></p>}
+        <div className="flex items-end gap-2">
+          <Textarea rows={2} className="flex-1" placeholder={replying ? `Reply to ${replying.authorName}…` : 'Write a comment…'} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim() && !send.isPending) send.mutate(); }} />
+          <Button loading={send.isPending} disabled={!text.trim()} onClick={() => send.mutate()}><Send />{replying ? 'Reply' : 'Comment'}</Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+const ANSWER_LABEL: Record<string, string> = { available: 'Available', partial: 'Partly available', unavailable: 'Not available' };
+const ANSWER_TONE: Record<string, any> = { available: 'ok', partial: 'warn', unavailable: 'bad' };
+
+/**
+ * Procurement asks a store's manager whether an item is in stock there; the manager answers. What each person sees and
+ * can do comes from the server (canAsk / canAnswer follow their permissions and assignments).
+ */
+function StoreAvailability({ req }: { req: any }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const key = ['exec-store-queries', idOf(req)];
+  const { data } = useQuery({ queryKey: key, queryFn: () => api.get<any>(`/execution/requests/${idOf(req)}/store-queries`), refetchInterval: 20_000 });
+  const askable = (req.lines ?? []).filter((l: any) => l.status === 'pm_approved');
+  const [asking, setAsking] = useState(false);
+  const [f, setF] = useState({ lineId: '', storeId: '', note: '' });
+  const [answering, setAnswering] = useState<any | null>(null);
+  const [a, setA] = useState({ answer: 'available', qty: '', note: '' });
+  const done = () => { qc.invalidateQueries({ queryKey: key }); qc.invalidateQueries({ queryKey: ['exec-request', idOf(req)] }); };
+  const ask = useMutation({
+    mutationFn: () => api.post(`/execution/requests/${idOf(req)}/lines/${f.lineId}/ask-store`, { storeId: f.storeId, note: f.note.trim() || undefined }),
+    onSuccess: () => { toast.success('Question sent to the store manager'); setAsking(false); done(); },
+    onError: (e) => toast.error(e),
+  });
+  const reply = useMutation({
+    mutationFn: () => api.post(`/execution/requests/${idOf(req)}/store-queries/${answering.id}/answer`, { answer: a.answer, qty: a.qty === '' ? undefined : +a.qty, note: a.note.trim() || undefined }),
+    onSuccess: () => { toast.success('Answer sent'); setAnswering(null); done(); },
+    onError: (e) => toast.error(e),
+  });
+  const items: any[] = data?.items ?? [];
+  const canAsk = !!data?.canAsk && askable.length > 0;
+  if (!items.length && !canAsk) return null;
+  const stores: any[] = data?.stores ?? [];
+  return (
+    <Card className="mt-5 p-5">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <p className="flex items-center gap-2 text-sm font-semibold"><Store className="h-4 w-4" />Store availability</p>
+        {canAsk && <Button size="sm" variant="outline" onClick={() => { setF({ lineId: askable[0]?.id ?? '', storeId: '', note: '' }); setAsking(true); }}><Send />Ask a store</Button>}
+      </div>
+      {!items.length ? <p className="text-sm text-muted">Ask a store manager whether an item is available in their store before deciding how to provide it.</p> : (
+        <ul className="divide-y">{items.map((q) => (
+          <li key={q.id} className="flex flex-wrap items-start gap-3 py-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">{q.itemName} <span className="font-normal text-muted">· {num(q.qtyNeeded)} {q.unit} needed · {q.storeName}</span></p>
+              <p className="text-xs text-muted">Asked by {q.askedByName} on {fmtDateTime(q.askedAt)}{q.note ? ` - "${q.note}"` : ''}</p>
+              {q.status === 'answered' && <p className="mt-1 text-xs"><b>{q.answeredByName}</b> <span className="text-muted">answered {fmtDateTime(q.answeredAt)}</span>{q.answer !== 'unavailable' && q.answerQty != null ? <> · {num(q.answerQty)} {q.unit}</> : null}{q.answerNote ? <span className="text-muted"> - "{q.answerNote}"</span> : null}</p>}
+            </div>
+            {q.status === 'answered' ? <Badge tone={ANSWER_TONE[q.answer]}>{ANSWER_LABEL[q.answer]}</Badge>
+              : q.canAnswer ? <Button size="sm" onClick={() => { setA({ answer: 'available', qty: '', note: '' }); setAnswering(q); }}>Answer</Button>
+              : <Badge tone="info">Waiting for {q.storeName}</Badge>}
+          </li>
+        ))}</ul>
+      )}
+      <Modal open={asking} onOpenChange={(o) => !o && setAsking(false)} size="sm" title="Ask a store" description="The store's manager is notified and answers here."
+        footer={<><Button variant="ghost" onClick={() => setAsking(false)}>Cancel</Button><Button loading={ask.isPending} disabled={!f.lineId || !f.storeId} onClick={() => ask.mutate()}>Send question</Button></>}>
+        <div className="space-y-4">
+          <Field label="Item" required><Select value={f.lineId} onChange={(v) => setF({ ...f, lineId: v })} options={askable.map((l: any) => ({ value: l.id, label: `${l.itemName} - ${num(l.pmQty ?? l.qty)} ${l.unit}` }))} /></Field>
+          <Field label="Store" required><Select value={f.storeId} onChange={(v) => setF({ ...f, storeId: v })} placeholder="Choose store" options={stores.map((x) => ({ value: x.id, label: `${x.name}${x.managerName ? ` (${x.managerName})` : ' - no manager'}`, disabled: !x.managerName }))} /></Field>
+          <Field label="Note"><Textarea rows={2} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. needed by Thursday" /></Field>
+        </div>
+      </Modal>
+      <Modal open={!!answering} onOpenChange={(o) => !o && setAnswering(null)} size="sm" title={answering ? `${answering.itemName} in ${answering.storeName}` : ''} description={answering ? `${answering.askedByName} needs ${num(answering.qtyNeeded)} ${answering.unit}.${answering.systemQty != null ? ` Your records show ${num(answering.systemQty)} ${answering.unit} in stock.` : ''}` : undefined}
+        footer={<><Button variant="ghost" onClick={() => setAnswering(null)}>Cancel</Button><Button loading={reply.isPending} disabled={a.answer === 'partial' && !(+a.qty > 0)} onClick={() => reply.mutate()}>Send answer</Button></>}>
+        <div className="space-y-4">
+          <div className="grid gap-2" role="radiogroup">{Object.entries(ANSWER_LABEL).map(([k, label]) => (
+            <label key={k} className={cn('flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm', a.answer === k && 'border-brand bg-brand-soft/40')}><input type="radio" name="answer" checked={a.answer === k} onChange={() => setA({ ...a, answer: k })} />{label}</label>
+          ))}</div>
+          {a.answer === 'partial' && <Field label={`How much can the store give? (${answering?.unit ?? ''})`} required><Input type="number" min="0" step="any" value={a.qty} onChange={(e) => setA({ ...a, qty: e.target.value })} /></Field>}
+          <Field label="Note"><Textarea rows={2} value={a.note} onChange={(e) => setA({ ...a, note: e.target.value })} placeholder="e.g. rest arrives next week" /></Field>
+        </div>
+      </Modal>
+    </Card>
+  );
+}
+
 export function ExecRequestDetail() {
   const { id } = useParams();
   const { can } = useAuth();
@@ -381,6 +505,8 @@ export function ExecRequestDetail() {
           </Card>
         );
       })}</div>
+      <StoreAvailability req={r} />
+      <RequestDiscussion requestId={idOf(r)} />
       <Card className="mt-5 p-5"><p className="mb-4 text-sm font-semibold">History</p><Timeline items={r.history} /></Card>
       {pm && <PmModal req={r} onClose={() => setPm(false)} />}
       {allocating && lineById(allocating) && <AllocateModal key={allocating} req={r} line={lineById(allocating)} onClose={() => setAllocating(null)} />}

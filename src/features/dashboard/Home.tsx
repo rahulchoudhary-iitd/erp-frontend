@@ -153,6 +153,7 @@ export function Home() {
         {d.stock && <Stat label="Stock value" value={money(d.stock.value, { compact: true })} hint={d.stock.lowCount ? `${d.stock.lowCount} items low` : 'All items stocked'} icon={Package} tone={d.stock.lowCount ? 'warn' : 'info'} />}
         {d.receivables && <Stat label="Receivable" value={money(d.receivables.due, { compact: true })} hint={d.receivables.overdue ? `${money(d.receivables.overdue, { compact: true })} overdue` : `${d.receivables.open} open invoices`} icon={Receipt} tone={d.receivables.overdue ? 'bad' : 'info'} />}
         {d.openPurchaseOrders !== undefined && d.openPurchaseOrders !== null && <Stat label="Open purchase orders" value={d.openPurchaseOrders} hint="Awaiting goods" icon={Truck} tone="info" />}
+        {d.purchasingThisMonth && <Stat label="Purchasing this month" value={money(d.purchasingThisMonth.amount, { compact: true })} hint={`${d.purchasingThisMonth.count} approved order${d.purchasingThisMonth.count === 1 ? '' : 's'}`} icon={Truck} tone="info" />}
         {d.projects && <Stat label="Active projects" value={d.projects.active} icon={FolderKanban} tone="brand" />}
       </div>
 

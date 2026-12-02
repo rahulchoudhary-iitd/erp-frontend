@@ -234,11 +234,12 @@ export default function ReportsPage() {
     <>
       <PageHeader title="Reports" description="Where the money went, what is owed and what is on the shelf." />
       <Tabs value={tab} onValueChange={(t) => setSp({ tab: t })}>
-        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger><TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>{furniture && <><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
+        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger><TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>{furniture && <><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="vendors">Vendor-wise POs</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
         <TabsContent value="project"><ProjectCost /></TabsContent>
         <TabsContent value="deliverable"><DeliverableCost /></TabsContent>
         {furniture && <>
           <TabsContent value="purchases"><RangeReport path="purchases" name="Purchases" /></TabsContent>
+          <TabsContent value="vendors"><RangeReport path="vendor-orders" name="Vendor-wise POs" /></TabsContent>
           <TabsContent value="valuation"><Valuation /></TabsContent>
           <TabsContent value="pending"><Pending /></TabsContent>
           <TabsContent value="wastage"><Wastage /></TabsContent>

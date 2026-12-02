@@ -97,7 +97,7 @@ function RequestsTab() {
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3"><div className="w-64"><Input leading={<Search />} placeholder="Search request #, project, item…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div><PlantStoreFilter value={pf} onChange={(v) => { setPf(v); setPage(1); }} /><div className="w-44"><Select allowEmpty emptyLabel="Any status" placeholder="Any status" value={status} onChange={(v) => { setStatus(v); setPage(1); }} options={['pending', 'approved', 'rejected', 'cancelled'].map((s) => ({ value: s, label: REQ_STATUS_LABEL[s] }))} /></div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Mine only</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={actionable} onChange={(e) => setActionable(e.target.checked)} />Still to fulfil</label></div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Mine only</label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={actionable} onChange={(e) => setActionable(e.target.checked)} />Pending provide</label></div>
       <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={(r: any) => nav(`/inventory/requests/${idOf(r)}`)} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: ClipboardList, title: 'No material requests', description: 'Request material for a deliverable you own.' }} />
     </>
   );

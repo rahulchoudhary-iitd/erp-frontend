@@ -107,9 +107,9 @@ function ReceiptsTab() {
   const toast = useToast();
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['pending-receipts'], queryFn: () => api.get<any[]>('/inventory/movements/pending') });
-  const rec = useMutation({ mutationFn: (id: string) => api.post(`/inventory/movements/${id}/receive`), onSuccess: () => { toast.success('Marked as received'); qc.invalidateQueries({ queryKey: ['pending-receipts'] }); qc.invalidateQueries({ queryKey: ['mreq'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
+  const rec = useMutation({ mutationFn: (id: string) => api.post(`/inventory/movements/${id}/receive`, {}), onSuccess: () => { toast.success('Marked as received'); qc.invalidateQueries({ queryKey: ['pending-receipts'] }); qc.invalidateQueries({ queryKey: ['tool-allocations'] }); qc.invalidateQueries({ queryKey: ['mreq'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
   const cols = [
-    { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: m } }: any) => <div><p className="font-medium">{m.itemName}</p><p className="text-xs text-muted">{m.requestNumber ? `REQ-${String(m.requestNumber).padStart(4, '0')} · ` : ''}{m.forName}</p></div> },
+    { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: m } }: any) => <div><p className="font-medium">{m.itemName}</p><p className="text-xs text-muted">{m.requestNumber ? `REQ-${String(m.requestNumber).padStart(4, '0')} · ` : m.allocated ? 'Tool allocation · ' : ''}{m.forName}</p>{m.comment && <p className="text-xs italic text-muted">“{m.comment}”</p>}</div> },
     { header: 'Quantity', accessorKey: 'qty', cell: ({ row: { original: m } }: any) => <span className="tabular font-medium">{num(m.qty)} {m.unit}</span> },
     { header: 'For', accessorKey: 'forName', enableSorting: false, cell: ({ row: { original: m } }: any) => <span className="text-muted">{m.forName}</span> },
     { header: 'Dispatched', accessorKey: 'dispatchedAt', cell: ({ getValue }: any) => <span className="text-muted">{fmtDateTime(getValue())}</span> },

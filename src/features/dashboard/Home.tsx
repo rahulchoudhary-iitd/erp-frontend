@@ -6,7 +6,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Skeleton, Stat } from '@/components/ui/misc';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { fmtDate, money } from '@/lib/format';
+import { fmtDate, money, num } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { iconFor } from '@/lib/icons';
 import { lineLabel } from '@/lib/lines';
@@ -181,6 +181,20 @@ export function Home() {
                     </Link></li>
                   ))}
                 </ul>
+              )}
+            </Card>
+          )}
+          {d.factoryToday && (
+            <Card><CardHeader title="Factory today" description={`${d.factoryToday.summary.deliverables} deliverable${d.factoryToday.summary.deliverables === 1 ? '' : 's'} worked on · ${d.factoryToday.summary.progressed} with progress updates · ${num(d.factoryToday.summary.hours)} h logged`} actions={<Link className="text-sm font-medium text-brand hover:underline" to="/reports?tab=daily">Daily report</Link>} />
+              {d.factoryToday.rows.length === 0 ? <CardBody className="text-sm text-muted">No factory activity logged yet today.</CardBody> : (
+                <ul className="divide-y">{d.factoryToday.rows.map((r: any) => (
+                  <li key={r.deliverableId}><Link to={`/projects/${r.projectId}?d=${r.deliverableId}`} className="flex items-center gap-4 px-5 py-3 text-sm transition-colors hover:bg-surface-2/60">
+                    <div className="min-w-0 flex-1"><p className="truncate font-medium">{r.deliverable}</p><p className="truncate text-xs text-muted">{r.project} · {r.stage}</p></div>
+                    {r.progressMoved ? <span className={cn('tabular text-xs font-medium', r.progressPoints > 0 ? 'text-ok' : r.progressPoints < 0 ? 'text-bad' : 'text-muted')}>{r.progressPoints > 0 ? '+' : ''}{r.progressPoints} pts</span> : null}
+                    <span className="w-14 text-right tabular text-xs text-muted">{r.progressNow === null ? '—' : `${num(r.progressNow)}%`}</span>
+                    <span className="w-14 text-right tabular text-xs text-muted">{r.hours > 0 ? `${num(r.hours)} h` : ''}</span>
+                  </Link></li>))}
+                  {d.factoryToday.more > 0 && <li className="px-5 py-2.5 text-xs text-muted">+ {d.factoryToday.more} more in the daily report</li>}</ul>
               )}
             </Card>
           )}

@@ -56,7 +56,7 @@ export default function StockPage() {
   ];
   return (
     <>
-      <PageHeader title="Stock" description="What the store holds, what is on its way to requesters and what it is worth." actions={can('reports.cost') && <Button variant="outline" onClick={async () => { try { await api.download('/reports/stock-valuation', { format: 'xlsx' }); } catch (e) { toast.error(e); } }}><Download />Valuation</Button>} />
+      <PageHeader title="Stock" description="What the store holds, what is on its way to requesters and what it is worth." actions={can('reports.cost') && <Button variant="outline" onClick={async () => { try { await api.download('/reports/stock-valuation', { format: 'xlsx', q: dq.trim() || undefined, lowOnly: low || undefined, kind: kind || undefined, groupId: gc.groupId || undefined, categoryId: gc.categoryId || undefined, plantId: pf.plantId || undefined, locationId: pf.storeId || undefined, activeOnly: true }); } catch (e) { toast.error(e); } }}><Download />Valuation</Button>} />
       <Tabs defaultValue="items">
       <TabsList className="mb-4"><TabsTrigger value="items">Items</TabsTrigger><TabsTrigger value="transactions">Transactions</TabsTrigger></TabsList>
       <TabsContent value="transactions"><TransactionsTable /></TabsContent>

@@ -198,6 +198,50 @@ function RangeReport({ path, name }: { path: string; name: string }) {
   );
 }
 
+function DailyProgress() {
+  const toast = useToast();
+  const { options: projects } = useProjects();
+  const [date, setDate] = useState(toYmd(new Date()));
+  const [projectId, setProjectId] = useState('');
+  const { data, isLoading } = useQuery({ queryKey: ['report', 'daily-progress', date, projectId], queryFn: () => api.get<any>('/reports/daily-progress', { date, projectId: projectId || undefined }), enabled: !!date, placeholderData: (p) => p });
+  const sm = data?.summary;
+  const step = (n: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + n); setDate(toYmd(d)); };
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" size="sm" onClick={() => step(-1)}>‹ Previous day</Button>
+        <Input className="w-40" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        <Button variant="outline" size="sm" onClick={() => step(1)}>Next day ›</Button>
+        <div className="w-64"><Combobox clearable value={projectId} onChange={setProjectId} options={projects} placeholder="All projects" /></div>
+        <Button variant="outline" onClick={async () => { try { await api.download('/reports/daily-progress', { date, projectId: projectId || undefined, format: 'xlsx' }); } catch (e) { toast.error(e); } }}><Download />Export</Button>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Deliverables worked on" value={sm ? sm.deliverables : '–'} hint={sm ? `${sm.projects} project${sm.projects === 1 ? '' : 's'}` : undefined} tone="brand" />
+        <Stat label="Progress updated" value={sm ? sm.progressed : '–'} hint="deliverables" tone="ok" />
+        <Stat label="Hours logged" value={sm ? num(sm.hours) : '–'} hint={sm ? `${sm.workers} worker${sm.workers === 1 ? '' : 's'}` : undefined} tone="info" />
+        <Stat label="Material issued" value={sm ? money(sm.materialIssued, { compact: true }) : '–'} tone="info" />
+      </div>
+      {isLoading || !data ? <Skeleton className="h-48" /> : !data.rows.length ? <EmptyState title="No factory activity on this day" description="Nothing was logged, issued or updated on any deliverable." /> : (
+        <div className="overflow-x-auto rounded-xl border">
+          <table className="w-full text-sm">
+            <thead className="bg-surface-2 text-left text-xs uppercase text-muted"><tr><th className="px-4 py-2.5">Project · deliverable</th><th className="px-4 py-2.5">Stage</th><th className="px-4 py-2.5">Progress today</th><th className="px-4 py-2.5 text-right">Now</th><th className="px-4 py-2.5">Work done</th><th className="px-4 py-2.5 text-right">Material</th><th className="px-4 py-2.5">Notes</th></tr></thead>
+            <tbody className="divide-y">{data.rows.map((r: any) => (
+              <tr key={r.deliverableId} className="align-top">
+                <td className="px-4 py-2.5"><p className="font-medium">{r.deliverable}</p><p className="text-xs text-muted">{r.project}</p></td>
+                <td className="px-4 py-2.5"><p>{r.stage}</p>{r.stageChanges.map((c: string, i: number) => <p key={i} className="text-xs text-muted">{c}</p>)}</td>
+                <td className="px-4 py-2.5">{r.progressMoved ? <><p className="tabular">{r.progressMoved}</p><p className={cn('text-xs tabular', r.progressPoints > 0 ? 'text-ok' : r.progressPoints < 0 ? 'text-bad' : 'text-muted')}>{r.progressPoints > 0 ? '+' : ''}{r.progressPoints} pts</p></> : <span className="text-muted">—</span>}</td>
+                <td className="px-4 py-2.5 text-right tabular font-medium">{r.progressNow === null ? '—' : `${num(r.progressNow)}%`}</td>
+                <td className="px-4 py-2.5">{r.hours > 0 || r.unitsDone > 0 ? <><p className="tabular">{num(r.hours)} h{r.unitsDone > 0 ? ` · ${num(r.unitsDone)} units` : ''}</p><p className="text-xs text-muted">{r.workers.join(', ')}</p></> : <span className="text-muted">—</span>}</td>
+                <td className="px-4 py-2.5 text-right tabular">{r.materialIssued > 0 ? money(r.materialIssued) : <span className="text-muted">—</span>}</td>
+                <td className="max-w-xs px-4 py-2.5 text-xs text-muted">{r.notes.map((n: string, i: number) => <p key={i} className="mb-0.5">{n}</p>)}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Valuation() {
   const toast = useToast();
   const { data, isLoading } = useQuery({ queryKey: ['report', 'valuation'], queryFn: () => api.get('/reports/stock-valuation') });
@@ -234,10 +278,11 @@ export default function ReportsPage() {
     <>
       <PageHeader title="Reports" description="Where the money went, what is owed and what is on the shelf." />
       <Tabs value={tab} onValueChange={(t) => setSp({ tab: t })}>
-        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger><TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>{furniture && <><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="vendors">Vendor-wise POs</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
+        <TabsList className="flex-wrap"><TabsTrigger value="project">Project cost</TabsTrigger><TabsTrigger value="deliverable">Deliverable cost</TabsTrigger>{furniture && <><TabsTrigger value="daily">Daily progress</TabsTrigger><TabsTrigger value="purchases">Purchases</TabsTrigger><TabsTrigger value="vendors">Vendor-wise POs</TabsTrigger><TabsTrigger value="valuation">Stock valuation</TabsTrigger><TabsTrigger value="pending">Pending receipts</TabsTrigger><TabsTrigger value="wastage">Wastage</TabsTrigger></>}</TabsList>
         <TabsContent value="project"><ProjectCost /></TabsContent>
         <TabsContent value="deliverable"><DeliverableCost /></TabsContent>
         {furniture && <>
+          <TabsContent value="daily"><DailyProgress /></TabsContent>
           <TabsContent value="purchases"><RangeReport path="purchases" name="Purchases" /></TabsContent>
           <TabsContent value="vendors"><RangeReport path="vendor-orders" name="Vendor-wise POs" /></TabsContent>
           <TabsContent value="valuation"><Valuation /></TabsContent>

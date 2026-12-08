@@ -21,10 +21,11 @@ import { useExecStores } from './shared';
 import { useToast } from '@/lib/toast';
 
 function NewReturn({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { me } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const sites = useQuery({ queryKey: ['exec-sites', true], queryFn: () => api.get<any[]>('/execution/sites', { mine: true }), enabled: open });
-  const mine = (sites.data ?? []).filter((s) => s.supervisorId);
+  const mine = (sites.data ?? []).filter((s) => (s.supervisorIds ?? []).includes(me?.user.id));
   const [f, setF] = useState({ projectId: '', itemId: '', qty: '', reason: '' });
   const projectId = f.projectId || (mine.length === 1 ? mine[0].projectId : '');
   const stock = useQuery({ queryKey: ['exec-site-stock', projectId], queryFn: () => api.get<any[]>(`/execution/sites/${projectId}/stock`), enabled: !!projectId });

@@ -27,13 +27,14 @@ const due = (f: any) => Math.max(0, f.qty - f.received - (f.closedQty ?? 0));
 
 // ----------------------------------------------------------------------------- new request
 export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { me } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const nav = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadFor, setUploadFor] = useState<number | null>(null);
   const sites = useQuery({ queryKey: ['exec-sites', true], queryFn: () => api.get<any[]>('/execution/sites', { mine: true }), enabled: open });
-  const mySites = (sites.data ?? []).filter((s) => s.supervisorId);
+  const mySites = (sites.data ?? []).filter((s) => (s.supervisorIds ?? []).includes(me?.user.id));
   const [projectId, setProjectId] = useState('');
   const site = projectId || (mySites.length === 1 ? mySites[0].projectId : '');
   const boq = useQuery({ queryKey: ['exec-boq', site], queryFn: () => api.get<any>(`/execution/sites/${site}/boq`), enabled: open && !!site });
@@ -59,7 +60,7 @@ export function NewExecRequest({ open, onClose }: { open: boolean; onClose: () =
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!valid} onClick={() => m.mutate()}>Send request</Button></>}>
       <input ref={fileRef} hidden type="file" accept="image/*" onChange={(e) => upload(e.target.files?.[0])} />
       <div className="space-y-5">
-        {!mySites.length && !sites.isLoading ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">You are not the supervisor of any site. Ask an administrator to assign you.</p> : (
+        {!mySites.length && !sites.isLoading ? <p className="rounded-xl border border-dashed p-4 text-sm text-muted">You are not a supervisor of any site. Ask an administrator to assign you.</p> : (
           <Field label="Site"><Combobox value={site} onChange={(v) => { setProjectId(v); setLines([blank]); }} options={mySites.map((s) => ({ value: s.projectId, label: s.name }))} placeholder="Choose site" /></Field>
         )}
         {site && !siteRow?.managerId && <p className="rounded-xl border border-dashed border-warn p-4 text-sm text-warn">This site has no project manager assigned, so nobody could approve the request. Ask an administrator to assign one in Sites & stock.</p>}

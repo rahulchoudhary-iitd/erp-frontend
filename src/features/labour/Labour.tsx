@@ -5,7 +5,7 @@ import { Badge, StatusBadge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { DataTable } from '@/components/ui/data-table';
-import { Modal, Sheet } from '@/components/ui/dialog';
+import { Confirm, Modal, Sheet } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/menus';
@@ -59,7 +59,7 @@ function WorkerModal({ worker, onClose }: { worker: any | null; onClose: () => v
         <Field label="Pay basis"><Select value={f.salaryType} onChange={(v) => setF({ ...f, salaryType: v })} options={['hourly', 'daily', 'monthly'].map((v) => ({ value: v, label: titleCase(v) }))} /></Field>
         <Field label={`Rate (${RATE_LABEL[f.salaryType]})`} required><Input type="number" min="0" step="any" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} /></Field>
         <Field label="Department"><Select allowEmpty emptyLabel="None" value={f.departmentId} onChange={(v) => setF({ ...f, departmentId: v })} options={(depts.data ?? []).map((d: any) => ({ value: d.id, label: d.name }))} /></Field>
-        {worker?.id ? <Field label="Status"><Select value={f.status} onChange={(v) => setF({ ...f, status: v })} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} /></Field> : <Field label="Joining date"><Input type="date" value={f.joiningDate} onChange={(e) => setF({ ...f, joiningDate: e.target.value })} /></Field>}
+        {worker?.id ? <Field label="Status"><Select value={f.status} onChange={(v) => setF({ ...f, status: v })} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Disabled (no new work can be logged)' }]} /></Field> : <Field label="Joining date"><Input type="date" value={f.joiningDate} onChange={(e) => setF({ ...f, joiningDate: e.target.value })} /></Field>}
       </div>
     </Modal>
   );
@@ -107,13 +107,22 @@ function LogModal({ log, onClose, workers }: { log: any | null; onClose: () => v
 
 export default function LabourPage() {
   const { can } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
   const [q, setQ] = useState('');
+  const [status, setStatus] = useState('active');
+  const [toggle, setToggle] = useState<any | null>(null);
+  const setActive = (w: any) => api.patch(`/labour/workers/${w.id}`, { status: w.status === 'active' ? 'inactive' : 'active' })
+    .then(() => { toast.success(w.status === 'active' ? `${w.name} disabled` : `${w.name} enabled`); qc.invalidateQueries({ queryKey: ['workers'] }); qc.invalidateQueries({ queryKey: ['worker'] }); })
+    .catch((e) => toast.error(e));
   const dq = useDebounced(q);
   const [sel, setSel] = useState<string | null>(null);
   const [edit, setEdit] = useState<any | null>(null);
   const [logging, setLogging] = useState<any | null>(null);
   const [unassigned, setUnassigned] = useState(false);
-  const workers = useQuery({ queryKey: ['workers', dq], queryFn: () => api.get<any[]>('/labour/workers', { q: dq || undefined }) });
+  const workers = useQuery({ queryKey: ['workers', dq, status], queryFn: () => api.get<any[]>('/labour/workers', { q: dq || undefined, status: status || undefined }) });
+  // the log form needs every active worker, whatever the list above is filtered to
+  const active = useQuery({ queryKey: ['workers', '', 'active'], queryFn: () => api.get<any[]>('/labour/workers', { status: 'active' }), enabled: can('labour.log') });
   const logs = useQuery({ queryKey: ['labour-logs', 'all', unassigned], queryFn: () => api.get('/labour/logs', { unassigned: unassigned || undefined }), enabled: can('labour.view') });
   return (
     <>
@@ -121,14 +130,14 @@ export default function LabourPage() {
       <Tabs defaultValue="workers">
         <TabsList><TabsTrigger value="workers">Workers</TabsTrigger>{can('labour.view') && <TabsTrigger value="logs">Work logs</TabsTrigger>}</TabsList>
         <TabsContent value="workers">
-          <div className="mb-3 max-w-xs"><Input placeholder="Search workers…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-          <DataTable loading={workers.isLoading} data={workers.data ?? []} onRowClick={can('labour.view') ? (w: any) => setSel(w.id) : undefined} empty={{ title: 'No workers yet' }}
+          <div className="mb-3 flex flex-wrap items-center gap-2"><div className="w-64"><Input placeholder="Search workers…" value={q} onChange={(e) => setQ(e.target.value)} /></div><div className="w-40"><Select allowEmpty emptyLabel="All workers" value={status} onChange={setStatus} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Disabled' }]} /></div></div>
+          <DataTable loading={workers.isLoading} data={workers.data ?? []} onRowClick={can('labour.view') ? (w: any) => setSel(w.id) : undefined} empty={{ title: status === 'inactive' ? 'No disabled workers' : q || status ? 'No workers match' : 'No workers yet' }}
             columns={[
               { header: 'Name', accessorKey: 'name', cell: ({ row: { original: w } }: any) => <div><p className="font-medium">{w.name}</p><p className="text-xs text-muted">{w.code}{w.designation ? ` · ${w.designation}` : ''}</p></div> },
               { header: 'Phone', accessorKey: 'phone', cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
               { header: 'Rate', accessorKey: 'rate', cell: ({ row: { original: w } }: any) => <span className="tabular">{money(w.rate)} <span className="text-xs text-muted">{RATE_LABEL[w.salaryType]}</span></span> },
-              { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} /> },
-              { id: 'e', header: '', enableSorting: false, cell: ({ row: { original: w } }: any) => can('labour.manage') ? <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setEdit(w); }}>Edit</Button> : null },
+              { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue() === 'active' ? 'active' : 'disabled'} label={getValue() === 'active' ? 'Active' : 'Disabled'} /> },
+              { id: 'e', header: '', enableSorting: false, cell: ({ row: { original: w } }: any) => can('labour.manage') ? <div className="flex justify-end gap-1"><Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setEdit(w); }}>Edit</Button><Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setToggle(w); }}>{w.status === 'active' ? 'Disable' : 'Enable'}</Button></div> : null },
             ] as any} />
         </TabsContent>
         <TabsContent value="logs">
@@ -146,7 +155,11 @@ export default function LabourPage() {
       </Tabs>
       <WorkerSheet id={sel} onClose={() => setSel(null)} />
       {edit && <WorkerModal key={edit.id ?? 'new'} worker={edit} onClose={() => setEdit(null)} />}
-      {logging && <LogModal key={logging.id ?? 'new'} log={logging} onClose={() => setLogging(null)} workers={workers.data ?? []} />}
+      {logging && <LogModal key={logging.id ?? 'new'} log={logging} onClose={() => setLogging(null)} workers={active.data ?? []} />}
+      <Confirm open={!!toggle} onOpenChange={(o) => !o && setToggle(null)} destructive={toggle?.status === 'active'}
+        title={toggle?.status === 'active' ? `Disable ${toggle?.name}?` : `Enable ${toggle?.name}?`}
+        description={toggle?.status === 'active' ? 'No new work can be logged for a disabled worker. Their existing logs and costs stay, and can still be edited.' : 'Work can be logged for them again.'}
+        confirmLabel={toggle?.status === 'active' ? 'Disable' : 'Enable'} onConfirm={() => setActive(toggle)} />
     </>
   );
 }

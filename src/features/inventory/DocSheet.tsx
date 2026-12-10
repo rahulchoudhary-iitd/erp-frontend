@@ -9,7 +9,7 @@ const who = (name?: string | null, at?: string | null) => (name || at ? <span>{n
 /** Everything known about one stock return or adjustment: the facts, who did each step and when, and the timeline. */
 export function ReturnSheet({ r, onClose }: { r: any | null; onClose: () => void }) {
   return (
-    <Sheet open={!!r} onOpenChange={(o) => !o && onClose()} width="max-w-xl" title={r ? `Return RET-${String(r.number).padStart(4, '0')}` : 'Return'} description={r ? `${num(r.qty)} ${r.unit ?? ''} of ${r.itemName}` : undefined}>
+    <Sheet open={!!r} onOpenChange={(o) => !o && onClose()} width="max-w-xl" title={r ? `Return RET-${String(r.number).padStart(4, '0')}` : 'Return'} description={r ? `${r.lines.length} item${r.lines.length === 1 ? '' : 's'} · ${r.summary}` : undefined}>
       {r && (
         <div className="space-y-6 p-5">
           <div className="flex items-center gap-2"><StatusBadge status={r.status} />{r.value != null && <Badge tone="info">Credited {money(r.value)}</Badge>}</div>
@@ -21,7 +21,15 @@ export function ReturnSheet({ r, onClose }: { r: any | null; onClose: () => void
             <Fact label="Sent back by">{who(r.dispatchedByName, r.dispatchedAt)}</Fact>
             <Fact label="Received by">{who(r.receivedByName, r.receivedAt)}</Fact>
             {r.status === 'cancelled' && <Fact label="Cancelled by">{who(r.cancelledByName, r.cancelledAt)}</Fact>}
-            {r.unitCost != null && <Fact label="Cost per unit">{money(r.unitCost)}</Fact>}
+          </div>
+          <div>
+            <p className="mb-2 text-sm font-semibold">Items</p>
+            <ul className="divide-y rounded-xl border">{r.lines.map((l: any) => (
+              <li key={l.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-1.5 font-medium">{l.itemName}{l.isTool && <Badge tone={l.condition === 'lost' ? 'bad' : l.condition === 'damaged' ? 'warn' : 'info'}>{l.condition === 'lost' ? (l.writtenOff ? 'Tool · written off' : 'Tool · lost') : l.condition === 'damaged' ? 'Tool · damaged' : 'Tool'}</Badge>}</p>{l.unitCost != null && <p className="text-xs text-muted">{money(l.unitCost)} per {l.unit ?? 'unit'}</p>}</div>
+                <span className="tabular text-muted">{num(l.qty)} {l.unit}</span>
+                <span className="w-24 text-right tabular">{l.value != null ? money(l.value) : '—'}</span>
+              </li>))}</ul>
           </div>
           {r.reason && <div><p className="text-xs text-muted">Reason</p><p className="mt-0.5 text-sm">{r.reason}</p></div>}
           {r.rejectionReason && <div className="rounded-lg bg-bad-soft p-3 text-sm text-bad"><b>Rejected:</b> {r.rejectionReason}</div>}

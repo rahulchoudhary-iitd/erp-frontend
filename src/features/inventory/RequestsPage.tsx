@@ -131,15 +131,17 @@ function ReturnsTab() {
   const act = useMutation({ mutationFn: ({ id, a, reason }: any) => api.post(`/inventory/returns/${id}/${a}`, a === 'reject' ? { reason } : {}), onSuccess: () => { qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['stock'] }); }, onError: (e) => toast.error(e) });
   const cols = [
     { header: '#', accessorKey: 'number', cell: ({ getValue }: any) => <span className="font-mono font-semibold">RET-{String(getValue()).padStart(4, '0')}</span> },
-    { header: 'Item', accessorKey: 'itemName', cell: ({ row: { original: r } }: any) => <div><p className="flex flex-wrap items-center gap-1.5 font-medium">{r.itemName}{r.isTool && <Badge tone={r.condition === 'lost' ? 'bad' : r.condition === 'damaged' ? 'warn' : 'info'}>{r.condition === 'lost' ? 'Tool · lost' : r.condition === 'damaged' ? 'Tool · damaged' : 'Tool'}</Badge>}</p><p className="text-xs text-muted">{r.reason}</p></div> },
-    { header: 'Qty', accessorKey: 'qty', cell: ({ row: { original: r } }: any) => <span className="tabular">{num(r.qty)} {r.unit}</span> },
+    { header: 'Items', accessorFn: (r: any) => r.summary, enableSorting: false, cell: ({ row: { original: r } }: any) => <div className="space-y-0.5">
+      {r.lines.slice(0, 3).map((l: any) => <p key={l.id} className="flex flex-wrap items-center gap-1.5"><span className="font-medium">{l.itemName}</span><span className="tabular text-muted">{num(l.qty)} {l.unit}</span>{l.isTool && <ToolBadge l={l} />}</p>)}
+      {r.lines.length > 3 && <p className="text-xs text-muted">and {r.lines.length - 3} more</p>}
+      {r.reason && <p className="text-xs text-muted">{r.reason}</p>}</div> },
     { header: 'From', accessorKey: 'projectName', enableSorting: false, cell: ({ row: { original: r } }: any) => <div><p className="text-muted">{r.deliverableName ?? r.projectName}</p>{r.plantName && <p className="text-xs text-subtle">{r.plantName}</p>}</div> },
     { header: 'Back to', accessorKey: 'toName', enableSorting: false, cell: ({ getValue }: any) => <span className="text-muted">{getValue() ?? '—'}</span> },
     { header: 'By', accessorKey: 'requestedByUser', enableSorting: false, cell: ({ getValue }: any) => getValue()?.name ?? '—' },
     { header: 'Status', accessorKey: 'status', cell: ({ getValue }: any) => <StatusBadge status={getValue()} label={getValue() === 'lost' ? 'Written off' : undefined} /> },
     { header: '', id: 'a', enableSorting: false, cell: ({ row: { original: r } }: any) => (
       <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-        {r.can?.approve && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>{r.condition === 'lost' ? 'Approve write-off' : 'Approve'}</Button></>}
+        {r.can?.approve && <><Button size="sm" variant="outline" onClick={() => act.mutate({ id: idOf(r), a: 'reject' })}>Reject</Button><Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'approve' })}>{r.lines.every((l: any) => l.condition === 'lost') ? 'Approve write-off' : 'Approve'}</Button></>}
         {r.status === 'approved' && r.requestedBy === me?.user.id && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'dispatch' })}>Mark dispatched</Button>}
         {r.can?.receive && <Button size="sm" onClick={() => act.mutate({ id: idOf(r), a: 'receive' })}>Receive</Button>}
         {['pending', 'approved'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => act.mutate({ id: idOf(r), a: 'cancel' })}>Cancel</Button>}
@@ -149,28 +151,58 @@ function ReturnsTab() {
     <DataTable columns={cols as any} data={data?.items} loading={isLoading} onRowClick={setSel} page={data && { page, limit: 25, total: data.total, onChange: setPage }} empty={{ icon: Undo2, title: 'No returns' }} /><ReturnSheet r={sel && (data?.items.find((x: any) => x.id === sel.id) ?? sel)} onClose={() => setSel(null)} /><NewReturn open={open} onClose={() => setOpen(false)} /></>);
 }
 
+export const ToolBadge = ({ l }: { l: any }) => <Badge tone={l.condition === 'lost' ? 'bad' : l.condition === 'damaged' ? 'warn' : 'info'}>{l.condition === 'lost' ? (l.writtenOff ? 'Tool · written off' : 'Tool · lost') : l.condition === 'damaged' ? 'Tool · damaged' : 'Tool'}</Badge>;
+
+const blankLine = () => ({ key: Math.random().toString(36).slice(2), itemId: '', label: '', qty: '', condition: 'good', isTool: false });
+
+/** One item on a new return: what the deliverable holds of it, and for a tool, the state it comes back in. */
+function ReturnLineRow({ line, deliverableId, onChange, onRemove }: { line: any; deliverableId: string; onChange: (p: any) => void; onRemove?: () => void }) {
+  const held = useQuery({ queryKey: ['held', deliverableId, line.itemId], queryFn: () => api.get('/inventory/held', { deliverableId, itemId: line.itemId }), enabled: !!deliverableId && !!line.itemId });
+  useEffect(() => { if (held.data && !!held.data.isTool !== line.isTool) onChange({ isTool: !!held.data.isTool }); }, [held.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const over = held.data && +line.qty > held.data.qty + 1e-9;
+  return (
+    <div className="space-y-2 rounded-xl border p-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_8rem_auto] items-start gap-2">
+        <ItemPicker value={line.itemId} selectedLabel={line.label} onChange={(id, it) => onChange({ itemId: id, label: it?.name ?? '', isTool: !!it?.isTool, condition: 'good' })} />
+        <div><Input type="number" min="0" step="any" placeholder="Qty" value={line.qty} onChange={(e) => onChange({ qty: e.target.value })} />{held.data && <p className={`mt-1 text-xs ${over ? 'text-bad' : 'text-muted'}`}>{num(held.data.qty)} held</p>}</div>
+        {onRemove ? <Button size="icon" variant="ghost" aria-label="Remove line" onClick={onRemove}><Trash2 /></Button> : <span className="w-9" />}
+      </div>
+      {line.isTool && <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Tool condition">
+        {([['good', 'Good', 'Back on the shelf'], ['damaged', 'Damaged', 'Back, noted as damaged'], ['lost', 'Lost', 'Not coming back - written off when approved']] as const).map(([c, t, h]) => (
+          <button key={c} type="button" role="radio" aria-checked={line.condition === c} onClick={() => onChange({ condition: c })} className={`rounded-lg border p-2 text-left text-sm transition-colors ${line.condition === c ? 'border-brand/40 bg-brand-soft/30' : 'hover:bg-surface-2'}`}><span className="block font-medium">{t}</span><span className="text-xs text-muted">{h}</span></button>
+        ))}</div>}
+    </div>
+  );
+}
+
 function NewReturn({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const { options: projects } = useProjects();
-  const [f, setF] = useState<any>({ projectId: '', deliverableId: '', itemId: '', label: '', qty: '', reason: '', condition: 'good' });
-  useEffect(() => { if (open) setF({ projectId: '', deliverableId: '', itemId: '', label: '', qty: '', reason: '', condition: 'good' }); }, [open]);
+  const fresh = () => ({ projectId: '', deliverableId: '', reason: '', lines: [blankLine()] });
+  const [f, setF] = useState<any>(fresh);
+  useEffect(() => { if (open) setF(fresh()); }, [open]);
   const dels = useQuery({ queryKey: ['deliverables', f.projectId], queryFn: () => api.get(`/projects/${f.projectId}/deliverables`), enabled: open && !!f.projectId });
-  const held = useQuery({ queryKey: ['held', f.deliverableId, f.itemId], queryFn: () => api.get('/inventory/held', { deliverableId: f.deliverableId, itemId: f.itemId }), enabled: !!f.deliverableId && !!f.itemId });
-  const isTool = !!held.data?.isTool;
-  const lost = isTool && f.condition === 'lost';
-  const m = useMutation({ mutationFn: () => api.post('/inventory/returns', { itemId: f.itemId, qty: +f.qty, deliverableId: f.deliverableId, reason: f.reason || undefined, condition: isTool ? f.condition : undefined }), onSuccess: () => { toast.success(lost ? 'Reported lost - waiting for approval' : 'Return requested'); qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['tools'] }); onClose(); }, onError: (e) => toast.error(e) });
+  const set = (i: number, p: any) => setF((x: any) => ({ ...x, lines: x.lines.map((l: any, j: number) => (j === i ? { ...l, ...p } : l)) }));
+  const chosen = f.lines.filter((l: any) => l.itemId && +l.qty > 0);
+  const anyLost = chosen.some((l: any) => l.isTool && l.condition === 'lost');
+  const allLost = chosen.length > 0 && chosen.every((l: any) => l.isTool && l.condition === 'lost');
+  const twice = new Set(chosen.map((l: any) => l.itemId)).size !== chosen.length;
+  const m = useMutation({
+    mutationFn: () => api.post('/inventory/returns', { deliverableId: f.deliverableId, reason: f.reason || undefined, lines: chosen.map((l: any) => ({ itemId: l.itemId, qty: +l.qty, condition: l.isTool ? l.condition : undefined })) }),
+    onSuccess: () => { toast.success(allLost ? 'Reported lost - waiting for approval' : 'Return requested'); qc.invalidateQueries({ queryKey: ['returns'] }); qc.invalidateQueries({ queryKey: ['tools'] }); onClose(); }, onError: (e) => toast.error(e),
+  });
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="Return to the store" description="Send unused material or a tool back. The deliverable's cost (material only - tools never cost it) and the store's stock change when the store receives it."
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!f.itemId || !+f.qty || !f.deliverableId || (lost && !f.reason.trim())} onClick={() => m.mutate()}>{lost ? 'Report lost' : 'Request return'}</Button></>}>
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} size="lg" title="Return to the store" description="Send unused material or tools back from one deliverable. The deliverable's cost (material only - tools never cost it) and the store's stock change when the store receives them."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={m.isPending} disabled={!chosen.length || !f.deliverableId || twice || (anyLost && !f.reason.trim())} onClick={() => m.mutate()}>{allLost ? 'Report lost' : 'Request return'}</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2"><Field label="Project"><Combobox value={f.projectId} onChange={(v) => setF({ ...f, projectId: v, deliverableId: '' })} options={projects} /></Field><Field label="Deliverable"><Combobox disabled={!f.projectId} value={f.deliverableId} onChange={(v) => setF({ ...f, deliverableId: v })} options={(dels.data?.deliverables ?? []).filter((d: any) => d.kind === 'furniture').map((d: any) => ({ value: d.id, label: d.name }))} /></Field></div>
-        <div className="grid gap-4 sm:grid-cols-[1fr_8rem]"><Field label="Item"><ItemPicker value={f.itemId} selectedLabel={f.label} onChange={(id, it) => setF({ ...f, itemId: id, label: it?.name ?? '' })} /></Field><Field label="Quantity" hint={held.data ? `${held.data.qty} held` : undefined}><Input type="number" min="0" step="any" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field></div>
-        {isTool && <Field label="Tool condition"><div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
-          {([['good', 'Good', 'Back on the shelf'], ['damaged', 'Damaged', 'Back, noted as damaged'], ['lost', 'Lost', 'Not coming back - the plant head approves the write-off']] as const).map(([c, t, h]) => (
-            <button key={c} type="button" role="radio" aria-checked={f.condition === c} onClick={() => setF({ ...f, condition: c })} className={`rounded-lg border p-2.5 text-left text-sm transition-colors ${f.condition === c ? 'border-brand/40 bg-brand-soft/30' : 'hover:bg-surface-2'}`}><span className="block font-medium">{t}</span><span className="text-xs text-muted">{h}</span></button>
-          ))}</div></Field>}
-        <Field label="Reason" hint={lost ? 'Required: how it was lost' : undefined}><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
+        <div>
+          <div className="mb-2 flex items-center justify-between"><p className="text-sm font-semibold">Items</p><Button size="sm" variant="outline" onClick={() => setF({ ...f, lines: [...f.lines, blankLine()] })}><Plus />Add line</Button></div>
+          <div className="space-y-2">{f.lines.map((l: any, i: number) => <ReturnLineRow key={l.key} line={l} deliverableId={f.deliverableId} onChange={(p) => set(i, p)} onRemove={f.lines.length > 1 ? () => setF({ ...f, lines: f.lines.filter((_: any, j: number) => j !== i) }) : undefined} />)}</div>
+          {twice && <p className="mt-2 text-sm text-bad">An item is listed twice - put it on one line.</p>}
+        </div>
+        <Field label="Reason" hint={anyLost ? 'Required: how the tool was lost' : undefined}><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
     </Modal>
   );
